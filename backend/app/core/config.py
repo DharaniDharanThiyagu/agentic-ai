@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
     debug: bool = True
+    database_url: str = "postgresql+asyncpg://postgres:Hitman%4045@localhost:5433/agentic_ai"
+
 
     model_config = SettingsConfigDict(
         env_file="../.env",
@@ -18,5 +20,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    """Cached singleton settings instance (similar to IOptions in .NET)."""
     return Settings()
