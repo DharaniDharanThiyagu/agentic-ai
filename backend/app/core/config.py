@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     embedding_dim: int = 384
 
 
+
     model_config = SettingsConfigDict(
         env_file="../.env",
         env_file_encoding="utf-8",
@@ -22,4 +23,8 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings(llm_api_key: str = ""
+    llm_base_url: str = "https://api.groq.com/openai/v1"
+    llm_model: str = "openai/gpt-oss-120b"
+    rag_top_k: int = 4
+    rag_min_similarity: float = 0.25)

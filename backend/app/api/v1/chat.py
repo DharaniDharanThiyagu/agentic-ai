@@ -1,16 +1,76 @@
 import uuid
 from fastapi import APIRouter
 from app.schemas.chat import ChatRequest, ChatResponse
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Conversation, Message
+from app.db.session import get_db
+from app.schemas.chat import ChatRequest, ChatResponse
+from app.services.rag_service import answer_with_rag
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
 
+
+
+
+
 @router.post("", response_model=ChatResponse)
-async def create_chat_message(payload: ChatRequest) -> ChatResponse:
-    """Temporary stub endpoint. Will be wired to LangGraph in Phase 8."""
-    conv_id = payload.conversation_id or str(uuid.uuid4())
+async def create_chat_message(
+    payload: ChatRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ChatResponse:
+    # 1. Fetch existing conversation or create a new one
+    if payload.conversation_id:
+        result = await db.execute(
+            select(Conversation).where(Conversation.id == payload.conversation_id)
+        )
+        conversation = result.scalar_one_or_none()
+        if not conversation:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conversation not found",
+            )
+    else:
+        title = payload.message[:60] + ("..." if len(payload.message) > 60 else "")
+        conversation = Conversation(title=title)
+        db.add(conversation)
+        await db.flush()
+
+    # 2. Persist user message
+    user_msg = Message(
+        conversation_id=conversation.id,
+        role="user",
+        content=payload.message,
+    )
+    db.add(user_msg)
+    await db.flush()
+
+    # 3. Generate grounded RAG answer
+    try:
+        reply_text, citations = await answer_with_rag(db, payload.message)
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        ) from exc
+
+    # 4. Persist assistant message
+    assistant_msg = Message(
+        conversation_id=conversation.id,
+        role="assistant",
+        content=reply_text,
+        agent_used="rag_agent",
+    )
+    db.add(assistant_msg)
+    await db.commit()
+
     return ChatResponse(
-        conversation_id=conv_id,
-        reply=f"Echo from stub agent: {payload.message}",
-        agent_used="stub_router",
+        conversation_id=conversation.id,
+        reply=reply_text,
+        agent_used="rag_agent",
+        citations=citations,
     )
