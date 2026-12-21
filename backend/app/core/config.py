@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     debug: bool = True
     database_url: str = "postgresql+asyncpg://postgres:Hitman%4045@localhost:5433/agentic_ai"
+    embedding_model_name: str = "BAAI/bge-small-en-v1.5"
+    embedding_dim: int = 384
 
 
     model_config = SettingsConfigDict(

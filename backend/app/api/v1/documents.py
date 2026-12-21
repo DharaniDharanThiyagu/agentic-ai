@@ -2,7 +2,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from pgvector.sqlalchemy import VECTOR
 from app.db.models import Document, DocumentChunk
 from app.db.session import get_db
 from app.schemas.document import DocumentResponse
@@ -48,14 +48,17 @@ async def upload_document(
     try:
         text = extract_text(safe_name, raw_bytes)
         chunks = chunk_text(text)
+     vectors = await embed_texts(chunks)
 
-        chunk_rows = [
-            DocumentChunk(
-                document_id=document.id,
-                chunk_index=idx,
-                content=chunk_content,
-            )
-            for idx, chunk_content in enumerate(chunks)
+     chunk_rows = [
+         DocumentChunk(
+             document_id=document.id,
+             chunk_index=idx,
+             content=chunk_content,
+             embedding=vector,
+         )
+         for idx, (chunk_content, vector) in enumerate(zip(chunks, vectors))
+     
         ]
         db.add_all(chunk_rows)
         document.chunk_count = len(chunk_rows)
@@ -77,3 +80,31 @@ async def upload_document(
 async def list_documents(db: AsyncSession = Depends(get_db)) -> list[Document]:
     result = await db.execute(select(Document).order_by(Document.created_at.desc()))
     return list(result.scalars().all())
+@router.post("/search", response_model=list[SearchResult])
+async def search_documents(
+    payload: SearchRequest,
+    db: AsyncSession = Depends(get_db),
+) -> list[SearchResult]:
+    query_vector = await embed_query(payload.query)
+    distance = DocumentChunk.embedding.cosine_distance(query_vector).label("distance")
+
+    stmt = (
+        select(DocumentChunk, Document.filename, distance)
+        .join(Document, DocumentChunk.document_id == Document.id)
+        .where(DocumentChunk.embedding.is_not(None))
+        .order_by(distance)
+        .limit(payload.top_k)
+    )
+
+    rows = (await db.execute(stmt)).all()
+    return [
+        SearchResult(
+            chunk_id=chunk.id,
+            document_id=chunk.document_id,
+            filename=filename,
+            chunk_index=chunk.chunk_index,
+            content=chunk.content,
+            similarity=round(1.0 - float(dist), 4),
+        )
+        for chunk, filename, dist in rows
+    ]
