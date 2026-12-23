@@ -1,7 +1,12 @@
 import asyncio
+import os
+
 import httpx
 
-EMBEDDING_SERVICE_URL = "http://127.0.0.1:8001/embed"
+EMBEDDING_SERVICE_URL = os.getenv(
+    "EMBEDDING_SERVICE_URL",
+    "http://127.0.0.1:8001/embed",
+)
 
 
 async def call_embedding_service(
