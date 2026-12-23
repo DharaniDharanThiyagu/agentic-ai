@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://postgres:Hitman%4045@localhost:5433/agentic_ai"
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
+    enable_prompt_guard_model: bool = False  # Set True to also call meta-llama/llama-prompt-guard-2-86m
+    prompt_guard_model: str = "meta-llama/llama-prompt-guard-2-86m"
 
 
 
@@ -27,4 +29,5 @@ def get_settings() -> Settings:
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "openai/gpt-oss-120b"
     rag_top_k: int = 4
-    rag_min_similarity: float = 0.25)
+    rag_min_similarity: float = 0.25
+    )

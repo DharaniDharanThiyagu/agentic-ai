@@ -1,5 +1,4 @@
 from typing import Literal, TypedDict
-from langchain_core.messages import HumanMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableConfig
@@ -7,7 +6,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from app.services.guardrails_service import run_input_guardrails
 from app.agents.tools import read_only_sql_tool
 from app.schemas.chat import Citation
 from app.services.rag_service import _get_llm, answer_with_rag
@@ -40,6 +39,8 @@ class SupervisorState(TypedDict, total=False):
     validation_feedback: str
     revision_count: int
     agent_trace: list[str]
+    blocked: bool
+    redacted_pii: list[str]
 
 
 # --- Nodes ---
@@ -143,13 +144,19 @@ def validation_route(state: SupervisorState) -> Literal["rag_worker", "__end__"]
 def build_supervisor_graph():
     builder = StateGraph(SupervisorState)
 
+    builder.add_node("input_guardrail", input_guardrail_node)
     builder.add_node("supervisor", supervisor_node)
     builder.add_node("rag_worker", rag_worker)
     builder.add_node("sql_worker", sql_worker)
     builder.add_node("summary_worker", summary_worker)
     builder.add_node("validation_node", validation_node)
 
-    builder.add_edge(START, "supervisor")
+    builder.add_edge(START, "input_guardrail")
+    builder.add_conditional_edges(
+        "input_guardrail",
+        guardrail_route,
+        {"supervisor": "supervisor", "__end__": END},
+    )
     builder.add_conditional_edges(
         "supervisor",
         route_to_worker,
@@ -171,6 +178,31 @@ def build_supervisor_graph():
     )
 
     return builder.compile(checkpointer=InMemorySaver())
+
+async def input_guardrail_node(state: SupervisorState) -> dict:
+    check = await run_input_guardrails(state["question"])
+    trace = list(state.get("agent_trace", [])) + ["guardrail"]
+
+    if not check.safe:
+        return {
+            "blocked": True,
+            "draft_reply": (
+                f"Request blocked by security policy: {check.blocked_reason}"
+            ),
+            "citations": [],
+            "agent_trace": trace,
+        }
+
+    return {
+        "blocked": False,
+        "question": check.sanitized_text,  # Replaces raw PII before Supervisor runs!
+        "redacted_pii": check.redacted_pii_types,
+        "agent_trace": trace,
+    }
+
+
+def guardrail_route(state: SupervisorState) -> Literal["supervisor", "__end__"]:
+    return "__end__" if state.get("blocked") else "supervisor"
 
 
 supervisor_graph = build_supervisor_graph()
