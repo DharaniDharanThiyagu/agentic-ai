@@ -1,0 +1,176 @@
+from typing import Literal, TypedDict
+from langchain_core.messages import HumanMessage
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.tools import read_only_sql_tool
+from app.schemas.chat import Citation
+from app.services.rag_service import _get_llm, answer_with_rag
+
+
+# --- Structured Output Schemas ---
+class SupervisorDecision(BaseModel):
+    next_agent: Literal["rag_worker", "sql_worker", "summary_worker"] = Field(
+        description=(
+            "Choose 'rag_worker' for specific document/policy Q&A, "
+            "'sql_worker' for counts/stats/table queries, or "
+            "'summary_worker' for executive summaries of uploaded docs."
+        )
+    )
+    reasoning: str = Field(description="Brief reason for selecting this agent.")
+
+
+class ValidationResult(BaseModel):
+    passed: bool = Field(description="True if the answer is clear, safe, and grounded.")
+    feedback: str = Field(description="Short note on what is missing or 'OK'.")
+
+
+# --- Shared Graph State ---
+class SupervisorState(TypedDict, total=False):
+    question: str
+    next_agent: Literal["rag_worker", "sql_worker", "summary_worker"]
+    draft_reply: str
+    citations: list[Citation]
+    validation_passed: bool
+    validation_feedback: str
+    revision_count: int
+    agent_trace: list[str]
+
+
+# --- Nodes ---
+async def supervisor_node(state: SupervisorState) -> dict:
+    """Route the user request to the best specialist worker."""
+    structured_llm = _get_llm().with_structured_output(SupervisorDecision)
+    decision: SupervisorDecision = await structured_llm.ainvoke(
+        f"Route this enterprise user request to the right specialist:\n{state['question']}"
+    )
+    trace = list(state.get("agent_trace", [])) + ["supervisor"]
+    return {
+        "next_agent": decision.next_agent,
+        "revision_count": state.get("revision_count", 0),
+        "agent_trace": trace,
+    }
+
+
+def route_to_worker(state: SupervisorState) -> str:
+    return state.get("next_agent", "rag_worker")
+
+
+async def rag_worker(state: SupervisorState, config: RunnableConfig) -> dict:
+    """Specialist for grounded Q&A with citations."""
+    db: AsyncSession = config["configurable"]["db"]
+    question = state["question"]
+    if state.get("validation_feedback") and state.get("revision_count", 0) > 0:
+        question = f"{question}\n\n[Improve based on reviewer note: {state['validation_feedback']}]"
+
+    reply, citations = await answer_with_rag(db, question)
+    trace = list(state.get("agent_trace", [])) + ["rag_worker"]
+    return {"draft_reply": reply, "citations": citations, "agent_trace": trace}
+
+
+async def sql_worker(state: SupervisorState, config: RunnableConfig) -> dict:
+    """Specialist for safe, read-only database analytics."""
+    sql_prompt = ChatPromptTemplate.from_messages([
+        (
+            "system",
+            "Generate ONE safe PostgreSQL SELECT query (no markdown, no explanation) for:\n"
+            "Tables: documents(id, filename, content_type, status, chunk_count, created_at), "
+            "document_chunks(id, document_id, chunk_index, content), "
+            "conversations(id, title, created_at), messages(id, conversation_id, role, agent_used).",
+        ),
+        ("human", "{question}"),
+    ])
+    sql_query = (await (sql_prompt | _get_llm() | StrOutputParser()).ainvoke(
+        {"question": state["question"]}
+    )).strip()
+
+    raw_table = await read_only_sql_tool.ainvoke({"sql": sql_query}, config=config)
+
+    explain_prompt = ChatPromptTemplate.from_messages([
+        ("system", "Summarize these SQL query results clearly and concisely for the user."),
+        ("human", "Question: {question}\nSQL: {sql}\nResults:\n{results}"),
+    ])
+    reply = await (explain_prompt | _get_llm() | StrOutputParser()).ainvoke(
+        {"question": state["question"], "sql": sql_query, "results": raw_table}
+    )
+    trace = list(state.get("agent_trace", [])) + ["sql_worker"]
+    return {"draft_reply": reply, "citations": [], "agent_trace": trace}
+
+
+async def summary_worker(state: SupervisorState, config: RunnableConfig) -> dict:
+    """Specialist for concise executive summaries using RAG context."""
+    db: AsyncSession = config["configurable"]["db"]
+    raw_answer, citations = await answer_with_rag(
+        db, f"Provide a concise 3-5 bullet executive summary for: {state['question']}"
+    )
+    trace = list(state.get("agent_trace", [])) + ["summary_worker"]
+    return {"draft_reply": raw_answer, "citations": citations, "agent_trace": trace}
+
+
+async def validation_node(state: SupervisorState) -> dict:
+    """Independent critic checking quality and grounding before responding."""
+    validator = _get_llm().with_structured_output(ValidationResult)
+    check: ValidationResult = await validator.ainvoke(
+        f"Question: {state['question']}\n"
+        f"Draft Answer: {state.get('draft_reply', '')}\n"
+        f"Citations Found: {len(state.get('citations', []))}\n\n"
+        "Pass if the answer directly addresses the question without obvious hallucination "
+        "or unsafe instructions. Fail only if clearly incomplete or off-topic."
+    )
+    revisions = state.get("revision_count", 0) + (0 if check.passed else 1)
+    trace = list(state.get("agent_trace", [])) + ["validation_node"]
+    return {
+        "validation_passed": check.passed,
+        "validation_feedback": check.feedback,
+        "revision_count": revisions,
+        "agent_trace": trace,
+    }
+
+
+def validation_route(state: SupervisorState) -> Literal["rag_worker", "__end__"]:
+    if state.get("validation_passed", True) or state.get("revision_count", 0) >= 1:
+        return "__end__"
+    if state.get("next_agent") == "rag_worker":
+        return "rag_worker"
+    return "__end__"
+
+
+def build_supervisor_graph():
+    builder = StateGraph(SupervisorState)
+
+    builder.add_node("supervisor", supervisor_node)
+    builder.add_node("rag_worker", rag_worker)
+    builder.add_node("sql_worker", sql_worker)
+    builder.add_node("summary_worker", summary_worker)
+    builder.add_node("validation_node", validation_node)
+
+    builder.add_edge(START, "supervisor")
+    builder.add_conditional_edges(
+        "supervisor",
+        route_to_worker,
+        {
+            "rag_worker": "rag_worker",
+            "sql_worker": "sql_worker",
+            "summary_worker": "summary_worker",
+        },
+    )
+
+    builder.add_edge("rag_worker", "validation_node")
+    builder.add_edge("sql_worker", "validation_node")
+    builder.add_edge("summary_worker", "validation_node")
+
+    builder.add_conditional_edges(
+        "validation_node",
+        validation_route,
+        {"rag_worker": "rag_worker", "__end__": END},
+    )
+
+    return builder.compile(checkpointer=InMemorySaver())
+
+
+supervisor_graph = build_supervisor_graph()

@@ -1,4 +1,15 @@
+import uuid
+
 from pydantic import BaseModel, Field
+
+
+class Citation(BaseModel):
+    index: int
+    document_id: uuid.UUID
+    filename: str
+    chunk_index: int
+    similarity: float
+    excerpt: str
 
 
 class ChatRequest(BaseModel):
@@ -10,3 +21,4 @@ class ChatResponse(BaseModel):
     conversation_id: str
     reply: str
     agent_used: str
+    citations: list[Citation] = Field(default_factory=list)
