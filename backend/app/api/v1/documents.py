@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pgvector.sqlalchemy import VECTOR
 from app.db.models import Document, DocumentChunk
 from app.db.session import get_db
-from app.schemas.document import DocumentResponse
+from app.schemas.document import DocumentResponse, SearchRequest, SearchResult
 from app.services.document_parser import (
     ALLOWED_EXTENSIONS,
     MAX_FILE_SIZE_BYTES,
@@ -48,17 +48,16 @@ async def upload_document(
     try:
         text = extract_text(safe_name, raw_bytes)
         chunks = chunk_text(text)
-     vectors = await embed_texts(chunks)
+        vectors = await embed_texts(chunks)
 
-     chunk_rows = [
-         DocumentChunk(
-             document_id=document.id,
-             chunk_index=idx,
-             content=chunk_content,
-             embedding=vector,
-         )
-         for idx, (chunk_content, vector) in enumerate(zip(chunks, vectors))
-     
+        chunk_rows = [
+            DocumentChunk(
+                document_id=document.id,
+                chunk_index=idx,
+                content=chunk_content,
+                embedding=vector,
+            )
+            for idx, (chunk_content, vector) in enumerate(zip(chunks, vectors))
         ]
         db.add_all(chunk_rows)
         document.chunk_count = len(chunk_rows)

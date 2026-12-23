@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.middleware import RequestIdMiddleware
 from app.api.v1 import chat, health,documents
 from app.core.config import get_settings
+from app.core.middleware import RequestIdMiddleware, SecurityHeadersMiddleware
 
 settings = get_settings()
 
@@ -28,6 +29,7 @@ def create_app() -> FastAPI:
     app.include_router(chat.router, prefix=settings.api_v1_prefix)
     app.include_router(documents.router, prefix=settings.api_v1_prefix)
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     return app
 
 
