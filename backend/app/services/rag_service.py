@@ -1,3 +1,4 @@
+from langsmith import traceable
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
@@ -37,7 +38,13 @@ def _get_llm() -> ChatOpenAI:
         temperature=0.0,  # Deterministic, low-hallucination answers
     )
 
+def _format_context(citations: list[Citation]) -> str:
+    return "\n\n".join(
+        f"[{c.index}] Source: {c.filename} (Chunk {c.chunk_index})\n{c.excerpt}"
+        for c in citations
+    )
 
+@traceable(name="pgvector_retrieve", run_type="retriever")
 async def retrieve_relevant_chunks(
     db: AsyncSession,
     question: str,
@@ -76,13 +83,7 @@ async def retrieve_relevant_chunks(
     return citations
 
 
-def _format_context(citations: list[Citation]) -> str:
-    return "\n\n".join(
-        f"[{c.index}] Source: {c.filename} (Chunk {c.chunk_index})\n{c.excerpt}"
-        for c in citations
-    )
-
-
+@traceable(name="rag_answer_pipeline", run_type="chain")
 async def answer_with_rag(
     db: AsyncSession,
     question: str,
@@ -97,5 +98,8 @@ async def answer_with_rag(
 
     context_text = _format_context(citations)
     chain = PROMPT_TEMPLATE | _get_llm() | StrOutputParser()
-    reply = await chain.ainvoke({"context": context_text, "question": question})
+    reply = await chain.ainvoke(
+        {"context": context_text, "question": question},
+        config={"tags": ["rag", "day7"], "metadata": {"model": settings.llm_model}},
+    )
     return reply, citations
