@@ -7,13 +7,19 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
     debug: bool = True
-    database_url: str = "postgresql+asyncpg://postgres:Hitman%4045@localhost:5433/agentic_ai"
+    database_url: str = ""
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
     enable_prompt_guard_model: bool = False  # Set True to also call meta-llama/llama-prompt-guard-2-86m
     prompt_guard_model: str = "meta-llama/llama-prompt-guard-2-86m"
-
-
+    redis_url: str = "redis://localhost:6379/0"
+    rabbitmq_url: str = "amqp://guest:guest@localhost:5672/"
+    cache_ttl_seconds: int = 300
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.groq.com/openai/v1"
+    llm_model: str = "openai/gpt-oss-120b"
+    rag_top_k: int = 4
+    rag_min_similarity: float = 0.25
 
     model_config = SettingsConfigDict(
         env_file="../.env",
@@ -25,9 +31,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings(llm_api_key: str = ""
-    llm_base_url: str = "https://api.groq.com/openai/v1"
-    llm_model: str = "openai/gpt-oss-120b"
-    rag_top_k: int = 4
-    rag_min_similarity: float = 0.25
-    )
+    return Settings()
