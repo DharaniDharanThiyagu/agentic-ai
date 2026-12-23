@@ -4,7 +4,7 @@ from app.schemas.chat import ChatRequest, ChatResponse
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from app.agents.router_graph import router_graph
 from app.db.models import Conversation, Message
 from app.db.session import get_db
 from app.schemas.chat import ChatRequest, ChatResponse
@@ -49,8 +49,20 @@ async def create_chat_message(
     await db.flush()
 
     # 3. Generate grounded RAG answer
+   # 3. Execute LangGraph router workflow
     try:
-        reply_text, citations = await answer_with_rag(db, payload.message)
+        graph_result = await router_graph.ainvoke(
+            {"question": payload.message},
+            config={
+                "configurable": {
+                    "thread_id": str(conversation.id),
+                    "db": db,
+                }
+            },
+        )
+        reply_text = graph_result["reply"]
+        citations = graph_result.get("citations", [])
+        agent_used = graph_result.get("agent_used", "rag_agent")
     except ValueError as exc:
         await db.rollback()
         raise HTTPException(
@@ -63,7 +75,7 @@ async def create_chat_message(
         conversation_id=conversation.id,
         role="assistant",
         content=reply_text,
-        agent_used="rag_agent",
+        agent_used=agent_used,
     )
     db.add(assistant_msg)
     await db.commit()
@@ -71,6 +83,6 @@ async def create_chat_message(
     return ChatResponse(
         conversation_id=conversation.id,
         reply=reply_text,
-        agent_used="rag_agent",
+        agent_used=agent_used,
         citations=citations,
     )
