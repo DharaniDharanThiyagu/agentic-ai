@@ -1,7 +1,6 @@
 import asyncio
 import os
 from functools import lru_cache
-from sentence_transformers import SentenceTransformer
 import httpx
 
 from app.core.config import get_settings
@@ -10,8 +9,10 @@ settings = get_settings()
 
 
 @lru_cache
-def _load_model() -> SentenceTransformer:
+def _load_model():
     """Load the Hugging Face model into memory once as a singleton."""
+    from sentence_transformers import SentenceTransformer
+
     return SentenceTransformer(settings.embedding_model_name)
 
 
