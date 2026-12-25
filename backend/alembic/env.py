@@ -19,9 +19,12 @@ if config.config_file_name is not None:
 
 # Load database URL from FastAPI settings
 settings = get_settings()
+database_url = settings.database_url
+if database_url.startswith("postgresql://"):
+    database_url = database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 config.set_main_option(
     "sqlalchemy.url",
-    settings.database_url.replace("%", "%%")
+    database_url.replace("%", "%%")
 )
 
 # Register SQLAlchemy models for autogeneration
