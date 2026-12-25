@@ -2,7 +2,7 @@ from langsmith import traceable
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -103,3 +103,78 @@ async def answer_with_rag(
         config={"tags": ["rag", "day7"], "metadata": {"model": settings.llm_model}},
     )
     return reply, citations
+
+
+async def hybrid_retrieve(
+    db: AsyncSession,
+    question: str,
+    top_k: int = 5,
+    rrf_k: int = 60,
+) -> list[Citation]:
+    """Combine pgvector semantic search and Postgres full-text search via RRF."""
+    query_vector = await embed_query(question)
+    vector_literal = "[" + ",".join(str(value) for value in query_vector) + "]"
+
+    vec_sql = text(
+        """
+        SELECT dc.id, dc.document_id, d.filename, dc.chunk_index, dc.content,
+               (1 - (dc.embedding <=> CAST(:qvec AS vector))) AS similarity
+        FROM document_chunks dc
+        JOIN documents d ON dc.document_id = d.id
+        WHERE dc.embedding IS NOT NULL
+        ORDER BY dc.embedding <=> CAST(:qvec AS vector)
+        LIMIT 20
+        """
+    )
+    vec_rows = (
+        await db.execute(vec_sql, {"qvec": vector_literal})
+    ).fetchall()
+
+    fts_sql = text(
+        """
+        SELECT dc.id, dc.document_id, d.filename, dc.chunk_index, dc.content,
+               ts_rank(
+                   to_tsvector('english', dc.content),
+                   plainto_tsquery('english', :q)
+               ) AS rank
+        FROM document_chunks dc
+        JOIN documents d ON dc.document_id = d.id
+        WHERE to_tsvector('english', dc.content)
+              @@ plainto_tsquery('english', :q)
+        ORDER BY rank DESC
+        LIMIT 20
+        """
+    )
+    fts_rows = (
+        await db.execute(fts_sql, {"q": question})
+    ).fetchall()
+
+    scores: dict = {}
+    records: dict = {}
+
+    for rank_idx, row in enumerate(vec_rows, start=1):
+        scores[row.id] = scores.get(row.id, 0.0) + 1.0 / (rrf_k + rank_idx)
+        records[row.id] = (row, float(row.similarity))
+
+    for rank_idx, row in enumerate(fts_rows, start=1):
+        scores[row.id] = scores.get(row.id, 0.0) + 1.0 / (rrf_k + rank_idx)
+        if row.id not in records:
+            records[row.id] = (row, 0.0)
+
+    ranked_ids = sorted(scores, key=lambda chunk_id: scores[chunk_id], reverse=True)[:top_k]
+
+    citations: list[Citation] = []
+    for idx, chunk_id in enumerate(ranked_ids, start=1):
+        row, similarity = records[chunk_id]
+        citations.append(
+            Citation(
+                index=idx,
+                document_id=row.document_id,
+                filename=row.filename,
+                chunk_index=row.chunk_index,
+                similarity=round(similarity, 4),
+                excerpt=row.content,
+            )
+        )
+
+    return citations

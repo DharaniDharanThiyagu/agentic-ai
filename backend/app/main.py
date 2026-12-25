@@ -1,4 +1,5 @@
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -14,8 +15,18 @@ if BACKEND_DIR not in sys.path:
 from app.api.v1 import chat, documents, feedback, health, hitl, ws_chat
 from app.core.config import get_settings
 from app.core.middleware import RequestIdMiddleware, SecurityHeadersMiddleware
+from app.db.checkpointer import close_checkpointer, init_checkpointer
 
 settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.checkpointer = await init_checkpointer()
+    try:
+        yield
+    finally:
+        await close_checkpointer()
 
 
 def create_app() -> FastAPI:
@@ -24,6 +35,7 @@ def create_app() -> FastAPI:
         version="0.1.0",
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
 
     # Allow React dev server (Vite default port 5173)
