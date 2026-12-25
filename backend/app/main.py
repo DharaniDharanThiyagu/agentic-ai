@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
-
+from app.api.v1 import chat, documents, feedback, health, ws_chat
 from app.api.v1 import chat, documents, health
 from app.core.config import get_settings
 from app.core.middleware import RequestIdMiddleware, SecurityHeadersMiddleware
@@ -31,6 +31,7 @@ def create_app() -> FastAPI:
     app.include_router(documents.router, prefix=settings.api_v1_prefix)
     app.add_middleware(RequestIdMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
+    app.include_router(ws_chat.router, prefix=settings.api_v1_prefix)
     Instrumentator().instrument(app).expose(app, endpoint="/metrics")
     return app
 
