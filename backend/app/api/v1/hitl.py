@@ -1,0 +1,46 @@
+import uuid
+from fastapi import APIRouter
+from langgraph.types import Command
+from pydantic import BaseModel
+
+from app.agents.hitl_graph import hitl_graph
+
+router = APIRouter(prefix="/hitl", tags=["Human-in-the-Loop"])
+
+
+class StartHITLRequest(BaseModel):
+    action: str
+    target_id: str
+
+
+class ResumeHITLRequest(BaseModel):
+    thread_id: str
+    approved: bool
+
+
+@router.post("/start")
+async def start_hitl_action(payload: StartHITLRequest) -> dict:
+    thread_id = str(uuid.uuid4())
+    result = await hitl_graph.ainvoke(
+        {"action": payload.action, "target_id": payload.target_id},
+        config={"configurable": {"thread_id": thread_id}},
+    )
+    interrupts = result.get("__interrupt__", [])
+    return {
+        "thread_id": thread_id,
+        "status": "paused_for_approval" if interrupts else result.get("status"),
+        "prompt": interrupts[0].value if interrupts else None,
+    }
+
+
+@router.post("/resume")
+async def resume_hitl_action(payload: ResumeHITLRequest) -> dict:
+    result = await hitl_graph.ainvoke(
+        Command(resume={"approved": payload.approved}),
+        config={"configurable": {"thread_id": payload.thread_id}},
+    )
+    return {
+        "thread_id": payload.thread_id,
+        "status": result.get("status"),
+        "approved": result.get("approved"),
+    }
