@@ -1,10 +1,13 @@
 import sys
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
+from psycopg_pool import PoolTimeout
 
 # Console-script and reload workers can start with the virtual-environment Scripts
 # directory instead of the backend directory on sys.path.
@@ -18,11 +21,20 @@ from app.core.middleware import RequestIdMiddleware, SecurityHeadersMiddleware
 from app.db.checkpointer import close_checkpointer, init_checkpointer
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.checkpointer = await init_checkpointer()
+    try:
+        app.state.checkpointer = await init_checkpointer()
+    except PoolTimeout as exc:
+        await close_checkpointer()
+        app.state.checkpointer = None
+        logger.warning(
+            "PostgreSQL checkpointer unavailable; continuing without checkpoints: %s",
+            exc,
+        )
     try:
         yield
     finally:
@@ -30,6 +42,10 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    allowed_origins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
@@ -38,14 +54,31 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Allow React dev server (Vite default port 5173)
+    # Allow the Vite dev server through localhost and 127.0.0.1.
+    # Browsers treat those as distinct origins.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173"],
+        allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.exception_handler(Exception)
+    async def handle_unhandled_exception(request: Request, exc: Exception):
+        logger.exception("Unhandled application error", exc_info=exc)
+        origin = request.headers.get("origin")
+        headers = {}
+        if origin in allowed_origins:
+            headers = {
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Credentials": "true",
+            }
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error"},
+            headers=headers,
+        )
 
     app.include_router(health.router, prefix=settings.api_v1_prefix)
     app.include_router(chat.router, prefix=settings.api_v1_prefix)

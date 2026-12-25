@@ -12,7 +12,9 @@ class Settings(BaseSettings):
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
     debug: bool = True
-    database_url: str = ""
+    database_url: str = (
+        "postgresql+asyncpg://postgres:postgrespassword@localhost:5432/agentic_ai"
+    )
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
     enable_prompt_guard_model: bool = False  # Set True to also call meta-llama/llama-prompt-guard-2-86m

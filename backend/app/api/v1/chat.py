@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from openai import APIStatusError
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.react_agent import react_graph
@@ -118,34 +120,34 @@ async def create_chat_message(
     payload: ChatRequest,
     db: AsyncSession = Depends(get_db),
 ) -> ChatResponse:
-    # 1. Fetch existing conversation or create a new one
-    if payload.conversation_id:
-        result = await db.execute(
-            select(Conversation).where(Conversation.id == payload.conversation_id)
-        )
-        conversation = result.scalar_one_or_none()
-        if not conversation:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Conversation not found",
+    try:
+        # 1. Fetch existing conversation or create a new one
+        if payload.conversation_id:
+            result = await db.execute(
+                select(Conversation).where(Conversation.id == payload.conversation_id)
             )
-    else:
-        title = payload.message[:60] + ("..." if len(payload.message) > 60 else "")
-        conversation = Conversation(title=title)
-        db.add(conversation)
+            conversation = result.scalar_one_or_none()
+            if not conversation:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Conversation not found",
+                )
+        else:
+            title = payload.message[:60] + ("..." if len(payload.message) > 60 else "")
+            conversation = Conversation(title=title)
+            db.add(conversation)
+            await db.flush()
+
+        # 2. Persist user message
+        user_msg = Message(
+            conversation_id=conversation.id,
+            role="user",
+            content=payload.message,
+        )
+        db.add(user_msg)
         await db.flush()
 
-    # 2. Persist user message
-    user_msg = Message(
-        conversation_id=conversation.id,
-        role="user",
-        content=payload.message,
-    )
-    db.add(user_msg)
-    await db.flush()
-
-    # 3. Execute LangGraph router workflow
-    try:
+        # 3. Execute LangGraph router workflow
         graph_result = await router_graph.ainvoke(
             {"question": payload.message},
             config={
@@ -161,19 +163,45 @@ async def create_chat_message(
     except ValueError as exc:
         await db.rollback()
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
+    except APIStatusError as exc:
+        await db.rollback()
+        detail = "LLM provider rejected the request."
+        if exc.status_code == 403:
+            detail = (
+                "LLM provider denied access to the configured model. "
+                "Enable the model in your provider project or set LLM_MODEL "
+                "to an enabled model."
+            )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=detail,
+        ) from exc
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database is unavailable. Start PostgreSQL and retry.",
+        ) from exc
 
-    # 4. Persist assistant message
-    assistant_msg = Message(
-        conversation_id=conversation.id,
-        role="assistant",
-        content=reply_text,
-        agent_used=agent_used,
-    )
-    db.add(assistant_msg)
-    await db.commit()
+    try:
+        # 4. Persist assistant message
+        assistant_msg = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content=reply_text,
+            agent_used=agent_used,
+        )
+        db.add(assistant_msg)
+        await db.commit()
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database is unavailable. Start PostgreSQL and retry.",
+        ) from exc
 
     return ChatResponse(
         conversation_id=conversation.id,
