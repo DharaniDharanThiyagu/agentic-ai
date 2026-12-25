@@ -60,7 +60,7 @@ async def create_multi_agent_chat_message(
     await db.commit()
 
     return ChatResponse(
-        conversation_id=conversation.id,
+        conversation_id=str(conversation.id),
         reply=reply_text,
         agent_used=trace_label,
         citations=citations,
@@ -108,7 +108,7 @@ async def create_agent_chat_message(
     await db.commit()
 
     return ChatResponse(
-        conversation_id=conversation.id,
+        conversation_id=str(conversation.id),
         reply=final_reply,
         agent_used="react_agent",
         citations=[],
@@ -204,7 +204,7 @@ async def create_chat_message(
         ) from exc
 
     return ChatResponse(
-        conversation_id=conversation.id,
+        conversation_id=str(conversation.id),
         reply=reply_text,
         agent_used=agent_used,
         citations=citations,
