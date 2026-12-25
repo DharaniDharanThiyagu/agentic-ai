@@ -13,8 +13,12 @@ if not settings.database_url:
         "DATABASE_URL is not configured. Copy .env.example to .env and set DATABASE_URL."
     )
 
+database_url = settings.database_url
+if database_url.startswith("postgresql://"):
+    database_url = database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
 engine = create_async_engine(
-    settings.database_url,
+    database_url,
     echo=settings.debug,
     pool_pre_ping=True,
 )
