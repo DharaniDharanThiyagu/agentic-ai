@@ -46,6 +46,7 @@ def create_app() -> FastAPI:
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "https://agentic-ai.onrender.com",
+        "https://agentic-ai-2h4s.onrender.com",
     ]
     app = FastAPI(
         title=settings.app_name,
