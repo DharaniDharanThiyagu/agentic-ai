@@ -39,7 +39,7 @@ services:
     staticPublishPath: dist
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://agentic-ai-api.onrender.com/api/v1
+        value: https://agentic-ai-api-2h4s.onrender.com/api/v1
     routes:
       - type: rewrite
         source: /*
