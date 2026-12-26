@@ -1,8 +1,8 @@
 from pathlib import Path
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from pgvector.sqlalchemy import VECTOR
+from app.core.config import get_settings
 from app.db.models import Document, DocumentChunk
 from app.db.session import get_db
 from app.schemas.document import DocumentResponse, SearchRequest, SearchResult
@@ -12,8 +12,82 @@ from app.services.document_parser import (
     chunk_text,
     extract_text,
 )
+from app.services.embedding_service import embed_query, embed_texts
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
+settings = get_settings()
+
+SEED_DOCUMENTS = [
+    (
+        "employee-handbook.txt",
+        """Employee Handbook
+
+Employees should review company policies at onboarding and whenever policies change.
+The standard workweek is 40 hours. Remote work requires manager approval and
+employees must remain available during agreed core collaboration hours.
+Employees should report workplace safety concerns to their manager or People Operations.""",
+    ),
+    (
+        "leave-and-time-off-policy.txt",
+        """Leave and Time-Off Policy
+
+Employees should submit planned leave requests at least two weeks in advance.
+Medical leave should be reported as soon as reasonably possible. Managers and
+People Operations will coordinate protected leave requirements, payroll, and
+return-to-work arrangements. Emergency leave requests should be communicated
+to the employee's manager as soon as practical.""",
+    ),
+    (
+        "information-security-policy.txt",
+        """Information Security Policy
+
+Employees must use approved accounts and multi-factor authentication. Passwords
+must not be shared, and suspected phishing or credential compromise should be
+reported to Security immediately. Confidential data must only be stored in
+approved systems. Devices must use disk encryption and receive security updates.""",
+    ),
+]
+
+
+@router.post("/seed", status_code=status.HTTP_201_CREATED)
+async def seed_representative_documents(
+    db: AsyncSession = Depends(get_db),
+    x_seed_token: str | None = Header(default=None),
+) -> dict:
+    if not settings.seed_token or x_seed_token != settings.seed_token:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid seed token")
+
+    for filename, _ in SEED_DOCUMENTS:
+        existing = await db.execute(select(Document).where(Document.filename == filename))
+        for document in existing.scalars().all():
+            await db.delete(document)
+    await db.flush()
+
+    chunk_count = 0
+    for filename, text in SEED_DOCUMENTS:
+        chunks = chunk_text(text)
+        embeddings = await embed_texts(chunks)
+        document = Document(
+            filename=filename,
+            content_type="text/plain",
+            status="parsed",
+            chunk_count=len(chunks),
+        )
+        db.add(document)
+        await db.flush()
+        db.add_all(
+            DocumentChunk(
+                document_id=document.id,
+                chunk_index=index,
+                content=chunk,
+                embedding=embedding,
+            )
+            for index, (chunk, embedding) in enumerate(zip(chunks, embeddings))
+        )
+        chunk_count += len(chunks)
+
+    await db.commit()
+    return {"documents_seeded": len(SEED_DOCUMENTS), "chunks_seeded": chunk_count}
 
 
 @router.post("/upload", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
