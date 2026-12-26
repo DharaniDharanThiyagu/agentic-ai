@@ -13,7 +13,7 @@ settings = get_settings()
 def _hash_embedding(text: str, dimensions: int = 384) -> list[float]:
     """Create a normalized deterministic lexical embedding without model runtimes."""
     vector = [0.0] * dimensions
-    tokens = re.findall(r"[A-Za-Z0-9]+", text.lower())
+    tokens = re.findall(r"[A-Za-z0-9]+", text.lower())
     for token in tokens:
         digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
         index = int.from_bytes(digest[:4], "big") % dimensions
