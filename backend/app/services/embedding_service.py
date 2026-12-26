@@ -1,6 +1,8 @@
 import asyncio
+import hashlib
+import math
 import os
-from functools import lru_cache
+import re
 import httpx
 
 from app.core.config import get_settings
@@ -8,22 +10,24 @@ from app.core.config import get_settings
 settings = get_settings()
 
 
-@lru_cache
-def _load_model():
-    """Load the Hugging Face model into memory once as a singleton."""
-    from sentence_transformers import SentenceTransformer
+def _hash_embedding(text: str, dimensions: int = 384) -> list[float]:
+    """Create a normalized deterministic lexical embedding without model runtimes."""
+    vector = [0.0] * dimensions
+    tokens = re.findall(r"[A-Za-Z0-9]+", text.lower())
+    for token in tokens:
+        digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
+        index = int.from_bytes(digest[:4], "big") % dimensions
+        sign = 1.0 if digest[4] % 2 == 0 else -1.0
+        vector[index] += sign
 
-    return SentenceTransformer(settings.embedding_model_name)
+    norm = math.sqrt(sum(value * value for value in vector))
+    if norm:
+        return [value / norm for value in vector]
+    return vector
 
 
 def _encode_sync(texts: list[str]) -> list[list[float]]:
-    model = _load_model()
-    vectors = model.encode(
-        texts,
-        normalize_embeddings=True,  # Makes cosine distance fast and consistent
-        show_progress_bar=False,
-    )
-    return vectors.tolist()
+    return [_hash_embedding(text) for text in texts]
 
 
 async def embed_texts(texts: list[str]) -> list[list[float]]:
