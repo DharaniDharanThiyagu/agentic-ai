@@ -38,3 +38,10 @@ async def set_cached_json(key: str, data: Any, ttl: int | None = None) -> None:
         )
     except Exception:
         pass
+
+
+async def delete_cached_json(key: str) -> None:
+    try:
+        await get_redis().delete(key)
+    except Exception:
+        pass

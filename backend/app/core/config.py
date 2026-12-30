@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     refresh_token_days: int = 7
     secure_cookies: bool = False
     bootstrap_token: str = ""
+    file_storage_root: str = "uploads"
+    max_upload_size_bytes: int = 25 * 1024 * 1024
 
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV_FILE,

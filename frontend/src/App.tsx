@@ -12,6 +12,7 @@ import { bootstrapAdmin, getSetupStatus } from "./api/auth";
 import { getApiErrorMessage } from "./utils/apiError";
 import type { Department } from "./types/department";
 import type { ManagedUser, PaginatedUsers } from "./types/user";
+import { FilesPage } from "./pages/Files";
 
 function PageLoading() {
   return (
@@ -154,6 +155,7 @@ function Layout() {
             <NavLink to="/" className="rounded px-3 py-2 hover:bg-slate-800">Workspace</NavLink>
             {isDepartmentManager && <NavLink to="/department" className="rounded px-3 py-2 hover:bg-slate-800">Department</NavLink>}
             {isAdmin && <NavLink to="/admin" className="rounded px-3 py-2 hover:bg-slate-800">Admin</NavLink>}
+            <NavLink to="/files" className="rounded px-3 py-2 hover:bg-slate-800">Files</NavLink>
             <NavLink to="/profile" className="rounded px-3 py-2 hover:bg-slate-800">{user?.full_name}</NavLink>
             <button onClick={async () => { await logout(); window.location.assign("/login"); }} className="flex items-center gap-1 rounded px-3 py-2 text-slate-300 hover:bg-slate-800"><LogOut size={15} />Logout</button>
           </nav>
@@ -162,6 +164,7 @@ function Layout() {
       <main className="mx-auto max-w-6xl px-5 py-6">
         <Routes>
           <Route path="/" element={<Workspace />} />
+          <Route path="/files" element={<FilesPage />} />
           <Route
             path="/department/*"
             element={

@@ -42,6 +42,10 @@ services:
         value: 7
       - key: SECURE_COOKIES
         value: true
+      - key: FILE_STORAGE_ROOT
+        value: /tmp/enterprise-uploads
+      - key: MAX_UPLOAD_SIZE_BYTES
+        value: 26214400
       - key: BOOTSTRAP_TOKEN
         sync: false
 
