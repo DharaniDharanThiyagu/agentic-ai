@@ -142,7 +142,9 @@ function LoginPage() {
 }
 
 function Layout() {
-  const { user, logout, hasRole } = useAuth();
+  const { user, logout } = useAuth();
+  const isAdmin = user?.roles.includes("admin") ?? false;
+  const isDepartmentManager = user?.roles.includes("department_manager") ?? false;
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 px-5 py-4">
@@ -150,8 +152,8 @@ function Layout() {
           <NavLink to="/" className="font-semibold text-white">Enterprise Agentic AI</NavLink>
           <nav className="flex items-center gap-3 text-sm">
             <NavLink to="/" className="rounded px-3 py-2 hover:bg-slate-800">Workspace</NavLink>
-            {hasRole("department_manager") && <NavLink to="/department" className="rounded px-3 py-2 hover:bg-slate-800">Department</NavLink>}
-            {hasRole("admin") && <NavLink to="/admin" className="rounded px-3 py-2 hover:bg-slate-800">Admin</NavLink>}
+            {isDepartmentManager && <NavLink to="/department" className="rounded px-3 py-2 hover:bg-slate-800">Department</NavLink>}
+            {isAdmin && <NavLink to="/admin" className="rounded px-3 py-2 hover:bg-slate-800">Admin</NavLink>}
             <NavLink to="/profile" className="rounded px-3 py-2 hover:bg-slate-800">{user?.full_name}</NavLink>
             <button onClick={async () => { await logout(); window.location.assign("/login"); }} className="flex items-center gap-1 rounded px-3 py-2 text-slate-300 hover:bg-slate-800"><LogOut size={15} />Logout</button>
           </nav>
