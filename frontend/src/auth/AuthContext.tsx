@@ -1,26 +1,13 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { apiClient, setAccessToken } from "../api/client";
-
-export interface AuthUser {
-  id: string;
-  full_name: string;
-  email: string;
-  employee_id: string;
-  department_id: string | null;
-  roles: string[];
-  is_active: boolean;
-  must_change_password: boolean;
-}
-
-interface AuthContextValue {
-  user: AuthUser | null;
-  loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
-  hasRole: (...roles: string[]) => boolean;
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null);
+import { useEffect, useState, type ReactNode } from "react";
+import { setAccessToken } from "../api/client";
+import {
+  getCurrentUser,
+  login as loginRequest,
+  logout as logoutRequest,
+  refreshToken,
+} from "../api/auth";
+import type { AuthUser } from "../types/auth";
+import { AuthContext } from "./context";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -30,10 +17,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
     async function restore() {
       try {
-        const refresh = await apiClient.post("/auth/refresh");
-        setAccessToken(refresh.data.access_token);
-        const me = await apiClient.get("/auth/me");
-        if (active) setUser(me.data);
+        const refresh = await refreshToken();
+        setAccessToken(refresh.access_token);
+        const me = await getCurrentUser();
+        if (active) setUser(me);
       } catch {
         setAccessToken(null);
         if (active) setUser(null);
@@ -48,14 +35,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   async function login(email: string, password: string) {
-    const { data } = await apiClient.post("/auth/login", { email, password });
+    const data = await loginRequest({ email, password });
     setAccessToken(data.access_token);
     setUser(data.user);
   }
 
   async function logout() {
     try {
-      await apiClient.post("/auth/logout");
+      await logoutRequest();
     } finally {
       setAccessToken(null);
       setUser(null);
@@ -71,10 +58,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) throw new Error("useAuth must be used within AuthProvider");
-  return context;
 }

@@ -1,17 +1,17 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Navigate, NavLink, Route, Routes, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, LogOut, ShieldCheck, Users, Building2 } from "lucide-react";
 import { apiClient } from "./api/client";
-import { useAuth } from "./auth/AuthContext";
+import { useAuth } from "./hooks/useAuth";
 import { ChatWindow } from "./components/ChatWindow";
-
-function Protected({ children, roles }: { children: ReactNode; roles?: string[] }) {
-  const { user, loading, hasRole } = useAuth();
-  if (loading) return <PageLoading />;
-  if (!user) return <Navigate to="/login" replace />;
-  if (roles && !hasRole(...roles)) return <Navigate to="/unauthorized" replace />;
-  return <>{children}</>;
-}
+import { ProtectedRoute } from "./routes/ProtectedRoute";
+import { RoleBasedRoute } from "./routes/RoleBasedRoute";
+import { UnauthorizedPage } from "./pages/Unauthorized";
+import { NotFoundPage } from "./pages/NotFound";
+import { bootstrapAdmin, getSetupStatus } from "./api/auth";
+import { getApiErrorMessage } from "./utils/apiError";
+import type { Department } from "./types/department";
+import type { ManagedUser, PaginatedUsers } from "./types/user";
 
 function PageLoading() {
   return (
@@ -37,10 +37,10 @@ function LoginPage() {
   const [bootstrapToken, setBootstrapToken] = useState("");
 
   useEffect(() => {
-    apiClient.get("/auth/setup/status")
-      .then((response) => {
-        setSetupRequired(response.data.needs_setup);
-        setBootstrapConfigured(response.data.bootstrap_configured);
+    getSetupStatus()
+      .then((status) => {
+        setSetupRequired(status.needs_setup);
+        setBootstrapConfigured(status.bootstrap_configured);
       })
       .catch(() => {
         setSetupRequired(false);
@@ -61,8 +61,8 @@ function LoginPage() {
     try {
       await login(email.trim(), password);
       navigate("/", { replace: true });
-    } catch (err: any) {
-      setError(err.response?.data?.detail ?? "Sign-in failed. Check your credentials.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Sign-in failed. Check your credentials."));
     } finally {
       setSubmitting(false);
     }
@@ -77,23 +77,19 @@ function LoginPage() {
     }
     setSubmitting(true);
     try {
-      await apiClient.post(
-        "/auth/bootstrap",
-        {
-          full_name: fullName,
-          email,
-          employee_id: employeeId,
-          password,
-          department_name: departmentName,
-        },
-        { headers: { "X-Bootstrap-Token": bootstrapToken } },
-      );
+      await bootstrapAdmin({
+        full_name: fullName,
+        email,
+        employee_id: employeeId,
+        password,
+        department_name: departmentName,
+      }, bootstrapToken);
       setSetupRequired(false);
       setPassword("");
       setBootstrapToken("");
       setError("");
-    } catch (err: any) {
-      setError(err.response?.data?.detail ?? "Initial administrator setup failed.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Initial administrator setup failed."));
     } finally {
       setSubmitting(false);
     }
@@ -161,7 +157,29 @@ function Layout() {
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-5 py-6"><Routes><Route path="/" element={<Workspace />} /><Route path="/department/*" element={<DepartmentDashboard />} /><Route path="/admin/*" element={<AdminDashboard />} /><Route path="/profile" element={<Profile />} /></Routes></main>
+      <main className="mx-auto max-w-6xl px-5 py-6">
+        <Routes>
+          <Route path="/" element={<Workspace />} />
+          <Route
+            path="/department/*"
+            element={
+              <RoleBasedRoute roles={["department_manager"]}>
+                <DepartmentDashboard />
+              </RoleBasedRoute>
+            }
+          />
+          <Route
+            path="/admin/*"
+            element={
+              <RoleBasedRoute roles={["admin"]}>
+                <AdminDashboard />
+              </RoleBasedRoute>
+            }
+          />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </main>
     </div>
   );
 }
@@ -174,9 +192,6 @@ function Workspace() {
     </div>
   );
 }
-
-interface Department { id: string; name: string; code: string; description?: string; is_active: boolean; active_user_count: number }
-interface ManagedUser { id: string; full_name: string; email: string; employee_id: string; department_id: string | null; department_name: string | null; roles: string[]; is_active: boolean }
 
 function AdminDashboard() {
   const { hasRole } = useAuth();
@@ -211,7 +226,7 @@ function UserManagement() {
   const [editing, setEditing] = useState<ManagedUser | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [userResponse, departmentResponse] = await Promise.all([
@@ -220,14 +235,19 @@ function UserManagement() {
       ]);
       setUsers(userResponse.data.items);
       setDepartments(departmentResponse.data);
-    } catch (err: any) {
-      setError(err.response?.data?.detail ?? "Could not load users.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Could not load users."));
     } finally {
       setLoading(false);
     }
-  }
+  }, [search]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [load]);
 
   async function toggleStatus(user: ManagedUser) {
     if (!confirm(`${user.is_active ? "Deactivate" : "Activate"} ${user.full_name}?`)) return;
@@ -325,8 +345,8 @@ function UserForm({
       }
       await onSaved();
       onClose();
-    } catch (err: any) {
-      setError(err.response?.data?.detail ?? "Could not save the user.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Could not save the user."));
     } finally {
       setSaving(false);
     }
@@ -359,19 +379,24 @@ function DepartmentManagement() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const response = await apiClient.get("/departments");
       setDepartments(response.data);
-    } catch (err: any) {
-      setError(err.response?.data?.detail ?? "Could not load departments.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Could not load departments."));
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [load]);
 
   async function createDepartment(event: FormEvent) {
     event.preventDefault();
@@ -382,8 +407,8 @@ function DepartmentManagement() {
       setCode("");
       setDescription("");
       await load();
-    } catch (err: any) {
-      setError(err.response?.data?.detail ?? "Could not create department.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Could not create department."));
     }
   }
 
@@ -398,8 +423,8 @@ function DepartmentManagement() {
     try {
       await apiClient.delete(`/departments/${department.id}`);
       await load();
-    } catch (err: any) {
-      setError(err.response?.data?.detail ?? "Could not delete department.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Could not delete department."));
     }
   }
 
@@ -429,7 +454,9 @@ function DepartmentDashboard() {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
-    apiClient.get("/users", { params: { page_size: 100 } }).then((response) => setUsers(response.data.items)).catch((err) => setError(err.response?.data?.detail ?? "Could not load department users."));
+    apiClient.get<PaginatedUsers>("/users", { params: { page_size: 100 } })
+      .then((response) => setUsers(response.data.items))
+      .catch((err: unknown) => setError(getApiErrorMessage(err, "Could not load department users.")));
   }, []);
   return (
     <div>
@@ -451,18 +478,28 @@ function Profile() {
   );
 }
 
-function Unauthorized() {
-  return <div className="mx-auto max-w-lg py-20 text-center"><ShieldCheck className="mx-auto mb-4 text-red-400" /><h1 className="text-2xl font-semibold">Access denied</h1><p className="mt-2 text-slate-400">You do not have permission to view this page.</p></div>;
-}
-
 function App() {
   const { loading } = useAuth();
   if (loading) return <PageLoading />;
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route path="/unauthorized" element={<Unauthorized />} />
-      <Route path="/*" element={<Protected><Layout /></Protected>} />
+      <Route
+        path="/unauthorized"
+        element={
+          <ProtectedRoute>
+            <UnauthorizedPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/*"
+        element={
+          <ProtectedRoute>
+            <Layout />
+          </ProtectedRoute>
+        }
+      />
     </Routes>
   );
 }
