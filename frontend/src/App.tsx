@@ -29,6 +29,24 @@ function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [bootstrapConfigured, setBootstrapConfigured] = useState(false);
+  const [fullName, setFullName] = useState("");
+  const [employeeId, setEmployeeId] = useState("");
+  const [departmentName, setDepartmentName] = useState("Administration");
+  const [bootstrapToken, setBootstrapToken] = useState("");
+
+  useEffect(() => {
+    apiClient.get("/auth/setup/status")
+      .then((response) => {
+        setSetupRequired(response.data.needs_setup);
+        setBootstrapConfigured(response.data.bootstrap_configured);
+      })
+      .catch(() => {
+        setSetupRequired(false);
+        setBootstrapConfigured(false);
+      });
+  }, []);
 
   if (user) return <Navigate to="/" replace />;
 
@@ -50,9 +68,40 @@ function LoginPage() {
     }
   }
 
+  async function handleBootstrap(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (!fullName.trim() || !email.trim() || !employeeId.trim() || password.length < 12 || !bootstrapToken.trim()) {
+      setError("Complete all setup fields and use a password of at least 12 characters.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await apiClient.post(
+        "/auth/bootstrap",
+        {
+          full_name: fullName,
+          email,
+          employee_id: employeeId,
+          password,
+          department_name: departmentName,
+        },
+        { headers: { "X-Bootstrap-Token": bootstrapToken } },
+      );
+      setSetupRequired(false);
+      setPassword("");
+      setBootstrapToken("");
+      setError("");
+    } catch (err: any) {
+      setError(err.response?.data?.detail ?? "Initial administrator setup failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4">
-      <form onSubmit={handleSubmit} className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-7 shadow-2xl">
+      <form onSubmit={setupRequired ? handleBootstrap : handleSubmit} className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-7 shadow-2xl">
         <div className="mb-6 flex items-center gap-3">
           <div className="rounded-xl bg-blue-600/20 p-3 text-blue-400"><ShieldCheck /></div>
           <div>
@@ -61,6 +110,24 @@ function LoginPage() {
           </div>
         </div>
         {error && <div role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-300">{error}</div>}
+        {setupRequired && (
+          <div className="mb-5 rounded-lg border border-amber-500/30 bg-amber-950/30 p-3 text-sm text-amber-200">
+            Initial administrator setup is required.
+            {!bootstrapConfigured && " The BOOTSTRAP_TOKEN server setting is not configured."}
+          </div>
+        )}
+        {setupRequired && (
+          <>
+            <label className="mb-2 block text-sm text-slate-300">Full name</label>
+            <input value={fullName} onChange={(e) => setFullName(e.target.value)} autoComplete="name" className="mb-4 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-blue-500" />
+            <label className="mb-2 block text-sm text-slate-300">Employee ID</label>
+            <input value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className="mb-4 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-blue-500" />
+            <label className="mb-2 block text-sm text-slate-300">Department</label>
+            <input value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} className="mb-4 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-blue-500" />
+            <label className="mb-2 block text-sm text-slate-300">One-time bootstrap token</label>
+            <input type="password" value={bootstrapToken} onChange={(e) => setBootstrapToken(e.target.value)} autoComplete="off" className="mb-4 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-blue-500" />
+          </>
+        )}
         <label className="mb-2 block text-sm text-slate-300">Email address</label>
         <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" className="mb-4 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-white outline-none focus:border-blue-500" />
         <label className="mb-2 block text-sm text-slate-300">Password</label>
@@ -71,7 +138,7 @@ function LoginPage() {
           </button>
         </div>
         <button disabled={submitting} className="w-full rounded-lg bg-blue-600 px-4 py-3 font-medium text-white hover:bg-blue-500 disabled:opacity-50">
-          {submitting ? "Signing in..." : "Sign in"}
+          {submitting ? (setupRequired ? "Creating administrator..." : "Signing in...") : (setupRequired ? "Create administrator" : "Sign in")}
         </button>
       </form>
     </div>

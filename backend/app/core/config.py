@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     access_token_minutes: int = 15
     refresh_token_days: int = 7
     secure_cookies: bool = False
+    bootstrap_token: str = ""
 
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV_FILE,

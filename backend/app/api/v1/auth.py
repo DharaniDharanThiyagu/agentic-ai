@@ -1,7 +1,9 @@
 from datetime import datetime, timezone
 import hashlib
+import hmac
+import uuid
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,9 +13,10 @@ from app.core.config import get_settings
 from app.core.security import (
     create_access_token,
     create_refresh_token,
+    hash_password,
     verify_password,
 )
-from app.db.models import RefreshToken, Role, User, UserRole
+from app.db.models import Department, RefreshToken, Role, User, UserRole
 from app.db.session import get_db
 
 
@@ -28,6 +31,77 @@ class LoginRequest(BaseModel):
 class PasswordChangeRequest(BaseModel):
     current_password: str = Field(..., min_length=1, max_length=128)
     new_password: str = Field(..., min_length=12, max_length=128)
+
+
+class BootstrapRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=255)
+    email: EmailStr
+    employee_id: str = Field(..., min_length=1, max_length=100)
+    password: str = Field(..., min_length=12, max_length=128)
+    department_name: str = Field(default="Administration", min_length=2, max_length=255)
+
+
+@router.get("/setup/status")
+async def setup_status(db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(User.id).limit(1))
+    settings = get_settings()
+    return {
+        "needs_setup": result.scalar_one_or_none() is None,
+        "bootstrap_configured": bool(settings.bootstrap_token),
+    }
+
+
+@router.post("/bootstrap")
+async def bootstrap_admin(
+    payload: BootstrapRequest,
+    x_bootstrap_token: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.bootstrap_token:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Initial setup is not enabled")
+    if not x_bootstrap_token or not hmac.compare_digest(x_bootstrap_token, settings.bootstrap_token):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid bootstrap token")
+
+    existing = await db.execute(select(User.id).limit(1))
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Initial setup has already completed")
+
+    department = Department(
+        name=" ".join(payload.department_name.split()),
+        code="ADMIN",
+        description="System administration",
+        is_active=True,
+    )
+    db.add(department)
+    await db.flush()
+
+    email = str(payload.email).strip().lower()
+    admin = User(
+        full_name=" ".join(payload.full_name.split()),
+        email=email,
+        employee_id=payload.employee_id.strip(),
+        password_hash=hash_password(payload.password),
+        department_id=department.id,
+        is_active=True,
+        must_change_password=False,
+    )
+    db.add(admin)
+    await db.flush()
+
+    role_result = await db.execute(select(Role).where(Role.slug == "admin"))
+    admin_role = role_result.scalar_one_or_none()
+    if not admin_role:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Administrator role is missing")
+    db.add(UserRole(user_id=admin.id, role_id=admin_role.id))
+    await db.commit()
+    await db.refresh(admin)
+
+    return {
+        "status": "admin_created",
+        "email": admin.email,
+        "department": department.name,
+    }
 
 
 async def load_roles(db: AsyncSession, user_id):
