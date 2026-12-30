@@ -1,9 +1,10 @@
 import uuid
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from langgraph.types import Command
 from pydantic import BaseModel
 
 from app.agents.hitl_graph import hitl_graph
+from app.api.dependencies import Principal, get_current_user
 
 router = APIRouter(prefix="/hitl", tags=["Human-in-the-Loop"])
 
@@ -19,7 +20,10 @@ class ResumeHITLRequest(BaseModel):
 
 
 @router.post("/start")
-async def start_hitl_action(payload: StartHITLRequest) -> dict:
+async def start_hitl_action(
+    payload: StartHITLRequest,
+    principal: Principal = Depends(get_current_user),
+) -> dict:
     thread_id = str(uuid.uuid4())
     result = await hitl_graph.ainvoke(
         {"action": payload.action, "target_id": payload.target_id},
@@ -34,7 +38,10 @@ async def start_hitl_action(payload: StartHITLRequest) -> dict:
 
 
 @router.post("/resume")
-async def resume_hitl_action(payload: ResumeHITLRequest) -> dict:
+async def resume_hitl_action(
+    payload: ResumeHITLRequest,
+    principal: Principal = Depends(get_current_user),
+) -> dict:
     result = await hitl_graph.ainvoke(
         Command(resume={"approved": payload.approved}),
         config={"configurable": {"thread_id": payload.thread_id}},

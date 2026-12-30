@@ -13,6 +13,7 @@ from app.services.document_parser import (
     extract_text,
 )
 from app.services.embedding_service import embed_query, embed_texts
+from app.api.dependencies import Principal, get_current_user, require_department, require_roles
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 settings = get_settings()
@@ -53,6 +54,7 @@ approved systems. Devices must use disk encryption and receive security updates.
 async def seed_representative_documents(
     db: AsyncSession = Depends(get_db),
     x_seed_token: str | None = Header(default=None),
+    principal: Principal = Depends(require_roles("admin")),
 ) -> dict:
     if not settings.seed_token or x_seed_token != settings.seed_token:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid seed token")
@@ -94,6 +96,7 @@ async def seed_representative_documents(
 async def upload_document(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(get_current_user),
 ) -> Document:
     safe_name = Path(file.filename or "unnamed").name
     ext = Path(safe_name).suffix.lower()
@@ -115,6 +118,7 @@ async def upload_document(
         filename=safe_name,
         content_type=file.content_type or "application/octet-stream",
         status="pending",
+        department_id=principal.user.department_id,
     )
     db.add(document)
     await db.flush()  # Generates document.id without committing yet
@@ -150,13 +154,20 @@ async def upload_document(
 
 
 @router.get("", response_model=list[DocumentResponse])
-async def list_documents(db: AsyncSession = Depends(get_db)) -> list[Document]:
-    result = await db.execute(select(Document).order_by(Document.created_at.desc()))
+async def list_documents(
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(get_current_user),
+) -> list[Document]:
+    stmt = select(Document).order_by(Document.created_at.desc())
+    if not principal.is_admin:
+        stmt = stmt.where(Document.department_id == principal.user.department_id)
+    result = await db.execute(stmt)
     return list(result.scalars().all())
 @router.post("/search", response_model=list[SearchResult])
 async def search_documents(
     payload: SearchRequest,
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(get_current_user),
 ) -> list[SearchResult]:
     query_vector = await embed_query(payload.query)
     distance = DocumentChunk.embedding.cosine_distance(query_vector).label("distance")
@@ -165,9 +176,10 @@ async def search_documents(
         select(DocumentChunk, Document.filename, distance)
         .join(Document, DocumentChunk.document_id == Document.id)
         .where(DocumentChunk.embedding.is_not(None))
-        .order_by(distance)
-        .limit(payload.top_k)
     )
+    if not principal.is_admin:
+        stmt = stmt.where(Document.department_id == principal.user.department_id)
+    stmt = stmt.order_by(distance).limit(payload.top_k)
 
     rows = (await db.execute(stmt)).all()
     return [

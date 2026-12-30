@@ -11,6 +11,7 @@ from app.db.models import Conversation, Message
 from app.db.session import get_db
 from app.schemas.chat import ChatRequest, ChatResponse
 from langchain_core.messages import HumanMessage
+from app.api.dependencies import Principal, get_current_user, require_department
 
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
@@ -20,6 +21,7 @@ router = APIRouter(prefix="/chat", tags=["Chat"])
 async def create_multi_agent_chat_message(
     payload: ChatRequest,
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(get_current_user),
 ) -> ChatResponse:
     if payload.conversation_id:
         result = await db.execute(
@@ -31,9 +33,10 @@ async def create_multi_agent_chat_message(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Conversation not found",
             )
+        require_department(conversation.department_id, principal)
     else:
         title = payload.message[:60] + ("..." if len(payload.message) > 60 else "")
-        conversation = Conversation(title=title)
+        conversation = Conversation(title=title, department_id=principal.user.department_id)
         db.add(conversation)
         await db.flush()
 
@@ -70,6 +73,7 @@ async def create_multi_agent_chat_message(
 async def create_agent_chat_message(
     payload: ChatRequest,
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(get_current_user),
 ) -> ChatResponse:
     # Reuse or create conversation
     if payload.conversation_id:
@@ -82,9 +86,10 @@ async def create_agent_chat_message(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Conversation not found",
             )
+        require_department(conversation.department_id, principal)
     else:
         title = payload.message[:60] + ("..." if len(payload.message) > 60 else "")
-        conversation = Conversation(title=title)
+        conversation = Conversation(title=title, department_id=principal.user.department_id)
         db.add(conversation)
         await db.flush()
 
@@ -119,6 +124,7 @@ async def create_agent_chat_message(
 async def create_chat_message(
     payload: ChatRequest,
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(get_current_user),
 ) -> ChatResponse:
     try:
         # 1. Fetch existing conversation or create a new one
@@ -132,9 +138,10 @@ async def create_chat_message(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Conversation not found",
                 )
+            require_department(conversation.department_id, principal)
         else:
             title = payload.message[:60] + ("..." if len(payload.message) > 60 else "")
-            conversation = Conversation(title=title)
+            conversation = Conversation(title=title, department_id=principal.user.department_id)
             db.add(conversation)
             await db.flush()
 

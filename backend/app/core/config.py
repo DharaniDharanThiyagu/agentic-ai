@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     seed_token: str = ""
     rag_top_k: int = 4
     rag_min_similarity: float = 0.25
+    jwt_secret: str = "change-me-in-production"
+    jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "enterprise-agentic-ai"
+    jwt_audience: str = "enterprise-agentic-ai-users"
+    access_token_minutes: int = 15
+    refresh_token_days: int = 7
+    secure_cookies: bool = False
 
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV_FILE,

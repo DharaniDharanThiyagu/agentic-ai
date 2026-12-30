@@ -1,14 +1,32 @@
 import json
 import uuid
+import jwt
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.agents.supervisor_graph import supervisor_graph
 from app.db.session import AsyncSessionLocal
+from app.core.security import decode_access_token
+from app.db.models import User
 
 router = APIRouter(tags=["WebSocket Chat"])
 
 
 @router.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket) -> None:
+    token = websocket.query_params.get("access_token")
+    if not token:
+        await websocket.close(code=1008)
+        return
+    try:
+        payload = decode_access_token(token)
+        user_id = uuid.UUID(payload["sub"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        await websocket.close(code=1008)
+        return
+    async with AsyncSessionLocal() as db:
+        user = await db.get(User, user_id)
+        if not user or not user.is_active:
+            await websocket.close(code=1008)
+            return
     await websocket.accept()
     try:
         while True:

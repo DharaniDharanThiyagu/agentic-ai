@@ -1,0 +1,67 @@
+from dataclasses import dataclass
+import uuid
+
+import jwt
+from fastapi import Depends, Header, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.security import decode_access_token
+from app.db.models import Role, User, UserRole
+from app.db.session import get_db
+
+
+@dataclass
+class Principal:
+    user: User
+    roles: list[str]
+
+    @property
+    def is_admin(self) -> bool:
+        return "admin" in self.roles
+
+
+async def get_current_user(
+    authorization: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> Principal:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        payload = decode_access_token(token)
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token")
+
+    try:
+        user_id = uuid.UUID(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid access token")
+
+    user = await db.get(User, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account is inactive")
+
+    result = await db.execute(
+        select(Role.slug)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .where(UserRole.user_id == user.id)
+    )
+    roles = list(result.scalars().all())
+    return Principal(user=user, roles=roles)
+
+
+def require_roles(*allowed_roles: str):
+    async def guard(principal: Principal = Depends(get_current_user)) -> Principal:
+        if not principal.is_admin and not set(principal.roles).intersection(allowed_roles):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+        return principal
+    return guard
+
+
+def require_department(user_department_id: uuid.UUID | None, principal: Principal) -> None:
+    if principal.is_admin:
+        return
+    if not principal.user.department_id or principal.user.department_id != user_department_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Department access denied")

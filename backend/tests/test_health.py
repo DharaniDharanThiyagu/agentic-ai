@@ -11,6 +11,6 @@ def test_health_check_returns_ok():
     assert data["status"] == "ok"
 
 
-def test_chat_stub_validation_rejects_empty_message():
+def test_chat_rejects_unauthenticated_requests():
     response = client.post("/api/v1/chat", json={"message": ""})
-    assert response.status_code == 422
+    assert response.status_code == 401
