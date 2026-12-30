@@ -16,6 +16,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     async function restore() {
+      if (window.location.pathname === "/login") {
+        if (active) {
+          setUser(null);
+          setLoading(false);
+        }
+        return;
+      }
       try {
         const refresh = await refreshToken();
         setAccessToken(refresh.access_token);
