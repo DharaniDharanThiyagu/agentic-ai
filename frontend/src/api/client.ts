@@ -6,6 +6,7 @@ const API_BASE_URL =
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 30000, // AI endpoints can take several seconds
+  withCredentials: true, // AI endpoints can take several seconds
   headers: {
     "Content-Type": "application/json",
   },
@@ -27,7 +28,18 @@ apiClient.interceptors.request.use((config) => {
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
-    if (error.response?.status === 401 && !error.config?._retry) {
+    const requestUrl =
+      typeof error.config?.url === "string" ? error.config.url : "";
+    const isAuthRequest =
+      requestUrl.includes("/auth/refresh") ||
+      requestUrl.includes("/auth/login") ||
+      requestUrl.includes("/auth/logout");
+
+    if (
+      error.response?.status === 401 &&
+      !error.config?._retry &&
+      !isAuthRequest
+    ) {
       error.config._retry = true;
       try {
         const { data } = await apiClient.post("/auth/refresh");
