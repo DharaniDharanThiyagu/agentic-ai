@@ -1,6 +1,9 @@
 import re
 from dataclasses import dataclass, field
 from langchain_openai import ChatOpenAI
+import uuid
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.services.model_usage_service import record_model_usage
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -52,7 +55,12 @@ def detect_rule_based_injection(text: str) -> str | None:
     return None
 
 
-async def detect_model_based_injection(text: str) -> bool:
+async def detect_model_based_injection(
+    text: str,
+    db: AsyncSession | None = None,
+    user_id: uuid.UUID | None = None,
+    correlation_id: str | None = None,
+) -> bool:
     """Optional Layer 2 check using meta-llama/llama-prompt-guard-2-86m."""
     if not settings.enable_prompt_guard_model or not settings.llm_api_key:
         return False
@@ -64,11 +72,26 @@ async def detect_model_based_injection(text: str) -> bool:
         temperature=0.0,
     )
     response = await guard_llm.ainvoke(text)
+    if db is not None:
+        await record_model_usage(
+            db,
+            response=response,
+            model=settings.prompt_guard_model,
+            operation="prompt_guard",
+            user_id=user_id,
+            correlation_id=correlation_id,
+            request_id=str(uuid.uuid4()),
+        )
     label = str(response.content).strip().upper()
     return "MALICIOUS" in label
 
 
-async def run_input_guardrails(text: str) -> GuardrailCheckResult:
+async def run_input_guardrails(
+    text: str,
+    db: AsyncSession | None = None,
+    user_id: uuid.UUID | None = None,
+    correlation_id: str | None = None,
+) -> GuardrailCheckResult:
     """Run PII masking + layered prompt injection checks."""
     # 1. Check rule-based injection first (0 ms, free)
     rule_hit = detect_rule_based_injection(text)
@@ -80,7 +103,7 @@ async def run_input_guardrails(text: str) -> GuardrailCheckResult:
         )
 
     # 2. Optional classifier-based check (Llama Prompt Guard 2)
-    if await detect_model_based_injection(text):
+    if await detect_model_based_injection(text, db, user_id, correlation_id):
         return GuardrailCheckResult(
             safe=False,
             sanitized_text="",

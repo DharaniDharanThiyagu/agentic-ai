@@ -1,3 +1,4 @@
+import uuid
 from typing import Literal, TypedDict
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
@@ -69,11 +70,18 @@ async def rag_worker(state: SupervisorState, config: RunnableConfig) -> dict:
     if state.get("validation_feedback") and state.get("revision_count", 0) > 0:
         question = f"{question}\n\n[Improve based on reviewer note: {state['validation_feedback']}]"
 
+    user_id_value = config["configurable"].get("user_id")
+    try:
+        user_id = uuid.UUID(str(user_id_value)) if user_id_value else None
+    except (TypeError, ValueError):
+        user_id = None
     reply, citations = await answer_with_rag(
         db,
         question,
         department_id=config["configurable"].get("department_id"),
         is_admin=bool(config["configurable"].get("is_admin")),
+        user_id=user_id,
+        correlation_id=config["configurable"].get("thread_id"),
     )
     trace = list(state.get("agent_trace", [])) + ["rag_worker"]
     return {"draft_reply": reply, "citations": citations, "agent_trace": trace}
@@ -123,11 +131,19 @@ async def sql_worker(state: SupervisorState, config: RunnableConfig) -> dict:
 async def summary_worker(state: SupervisorState, config: RunnableConfig) -> dict:
     """Specialist for concise executive summaries using RAG context."""
     db: AsyncSession = config["configurable"]["db"]
+    user_id_value = config["configurable"].get("user_id")
+    try:
+        user_id = uuid.UUID(str(user_id_value)) if user_id_value else None
+    except (TypeError, ValueError):
+        user_id = None
     raw_answer, citations = await answer_with_rag(
         db,
         f"Provide a concise 3-5 bullet executive summary for: {state['question']}",
         department_id=config["configurable"].get("department_id"),
         is_admin=bool(config["configurable"].get("is_admin")),
+        user_id=user_id,
+        correlation_id=config["configurable"].get("thread_id"),
+        operation="summary",
     )
     trace = list(state.get("agent_trace", [])) + ["summary_worker"]
     return {"draft_reply": raw_answer, "citations": citations, "agent_trace": trace}
@@ -199,8 +215,19 @@ def build_supervisor_graph():
 
     return builder.compile(checkpointer=InMemorySaver())
 
-async def input_guardrail_node(state: SupervisorState) -> dict:
-    check = await run_input_guardrails(state["question"])
+async def input_guardrail_node(state: SupervisorState, config: RunnableConfig) -> dict:
+    db: AsyncSession = config["configurable"]["db"]
+    user_id_value = config["configurable"].get("user_id")
+    try:
+        user_id = uuid.UUID(str(user_id_value)) if user_id_value else None
+    except (TypeError, ValueError):
+        user_id = None
+    check = await run_input_guardrails(
+        state["question"],
+        db=db,
+        user_id=user_id,
+        correlation_id=config["configurable"].get("thread_id"),
+    )
     trace = list(state.get("agent_trace", [])) + ["guardrail"]
 
     if not check.safe:

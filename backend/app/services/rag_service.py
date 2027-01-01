@@ -6,11 +6,27 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.db.models import Document, DocumentChunk, ModelUsage
+import uuid
+from app.db.models import Document, DocumentChunk
 from app.schemas.chat import Citation
 from app.services.embedding_service import embed_query
+from app.services.model_usage_service import record_model_usage
 
 settings = get_settings()
+
+
+def apply_document_scope(
+    stmt,
+    department_id: object | None,
+    is_admin: bool,
+):
+    """Apply one shared department/deletion scope to document queries."""
+    stmt = stmt.where(Document.is_deleted.is_(False))
+    if is_admin:
+        return stmt
+    if department_id is None:
+        return stmt.where(Document.id.is_(None))
+    return stmt.where(Document.department_id == department_id)
 
 SYSTEM_PROMPT = """You are an Enterprise Knowledge Assistant.
 Answer the user's question using ONLY the numbered context passages below.
@@ -56,16 +72,15 @@ async def retrieve_relevant_chunks(
     query_vector = await embed_query(question)
     distance = DocumentChunk.embedding.cosine_distance(query_vector).label("distance")
 
-    stmt = (
+    stmt = apply_document_scope(
         select(DocumentChunk, Document.filename, distance)
         .join(Document, DocumentChunk.document_id == Document.id)
         .where(DocumentChunk.embedding.is_not(None))
-        .where(Document.is_deleted.is_(False))
         .order_by(distance)
-        .limit(k)
+        .limit(k),
+        department_id,
+        is_admin,
     )
-    if not is_admin:
-        stmt = stmt.where(Document.department_id == department_id)
 
     rows = (await db.execute(stmt)).all()
     citations: list[Citation] = []
@@ -94,6 +109,9 @@ async def answer_with_rag(
     question: str,
     department_id: object | None = None,
     is_admin: bool = False,
+    user_id: uuid.UUID | None = None,
+    correlation_id: str | None = None,
+    operation: str = "rag_answer",
 ) -> tuple[str, list[Citation]]:
     citations = await retrieve_relevant_chunks(
         db,
@@ -118,18 +136,15 @@ async def answer_with_rag(
         config={"tags": ["rag", "day7"], "metadata": {"model": settings.llm_model}},
     )
     reply = str(response.content)
-    usage = getattr(response, "usage_metadata", None) or {}
-    input_tokens = int(usage.get("input_tokens", 0) or 0)
-    output_tokens = int(usage.get("output_tokens", 0) or 0)
-    total_tokens = int(usage.get("total_tokens", input_tokens + output_tokens) or 0)
-    if total_tokens:
-        db.add(ModelUsage(
-            model=settings.llm_model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            total_tokens=total_tokens,
-        ))
-        await db.flush()
+    await record_model_usage(
+        db,
+        response=response,
+        model=settings.llm_model,
+        operation=operation,
+        user_id=user_id,
+        correlation_id=correlation_id,
+        request_id=str(uuid.uuid4()),
+    )
     return reply, citations
 
 
@@ -153,7 +168,7 @@ async def hybrid_retrieve(
         JOIN documents d ON dc.document_id = d.id
         WHERE dc.embedding IS NOT NULL
           AND d.is_deleted = false
-          AND (:is_admin OR d.department_id = :department_id)
+          AND (:is_admin OR (:department_id IS NOT NULL AND d.department_id = :department_id))
         ORDER BY dc.embedding <=> CAST(:qvec AS vector)
         LIMIT 20
         """
@@ -181,7 +196,7 @@ async def hybrid_retrieve(
         WHERE to_tsvector('english', dc.content)
               @@ plainto_tsquery('english', :q)
           AND d.is_deleted = false
-          AND (:is_admin OR d.department_id = :department_id)
+          AND (:is_admin OR (:department_id IS NOT NULL AND d.department_id = :department_id))
         ORDER BY rank DESC
         LIMIT 20
         """

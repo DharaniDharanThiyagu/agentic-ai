@@ -225,6 +225,8 @@ function AdminOverview() {
 }
 
 function UsageDashboard() {
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [usage, setUsage] = useState<{
     conversations: number;
     messages: number;
@@ -236,6 +238,10 @@ function UsageDashboard() {
       output_tokens: number;
       total_tokens: number;
       requests: number;
+      available_requests: number;
+      unavailable_requests: number;
+      rag_answer: { input_tokens: number; output_tokens: number; total_tokens: number; requests: number };
+      by_operation: Array<{ operation: string; requests: number; input_tokens: number; output_tokens: number; total_tokens: number }>;
       by_model: Array<{ model: string; input_tokens: number; output_tokens: number; total_tokens: number }>;
       daily: Array<{ date: string; input_tokens: number; output_tokens: number; total_tokens: number }>;
     };
@@ -243,15 +249,28 @@ function UsageDashboard() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    apiClient.get("/usage/summary")
+    apiClient.get("/usage/summary", {
+      params: {
+        date_from: dateFrom || undefined,
+        date_to: dateTo || undefined,
+      },
+    })
       .then(({ data }) => setUsage(data))
       .catch((err: unknown) => setError(getApiErrorMessage(err, "Unable to load usage summary.")));
-  }, []);
+  }, [dateFrom, dateTo]);
 
   return (
     <div>
       <h1 className="mb-5 text-2xl font-semibold">Usage Dashboard</h1>
       {error && <div role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-300">{error}</div>}
+      <div className="mb-5 flex flex-wrap gap-3">
+        <label className="text-sm text-slate-400">From
+          <input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} className="ml-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-200" />
+        </label>
+        <label className="text-sm text-slate-400">To
+          <input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} className="ml-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-200" />
+        </label>
+      </div>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {[
           ["Conversations", usage?.conversations ?? 0],
@@ -288,6 +307,27 @@ function UsageDashboard() {
                     <p><span className="mr-2 inline-block h-3 w-3 rounded-sm bg-blue-400" />Input: {input.toLocaleString()}</p>
                     <p><span className="mr-2 inline-block h-3 w-3 rounded-sm bg-emerald-400" />Output: {output.toLocaleString()}</p>
                     <p className="text-slate-400">Requests: {(usage?.token_usage.requests ?? 0).toLocaleString()}</p>
+                    <p className="text-slate-400">Usage unavailable: {(usage?.token_usage.unavailable_requests ?? 0).toLocaleString()}</p>
+                  </div>
+                  <div className="mt-5 grid gap-5 lg:grid-cols-2">
+                    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+                      <h2 className="font-semibold">RAG answer usage</h2>
+                      <p className="mt-3 text-3xl font-semibold">{(usage?.token_usage.rag_answer.total_tokens ?? 0).toLocaleString()}</p>
+                      <p className="mt-1 text-sm text-slate-400">
+                        {(usage?.token_usage.rag_answer.requests ?? 0).toLocaleString()} RAG answer calls
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+                      <h2 className="font-semibold">Usage by operation</h2>
+                      <div className="mt-4 space-y-2">
+                        {usage?.token_usage.by_operation.length ? usage.token_usage.by_operation.map((item) => (
+                          <div key={item.operation} className="flex items-center justify-between text-sm">
+                            <span className="text-slate-300">{item.operation}</span>
+                            <span className="text-slate-400">{item.requests.toLocaleString()} calls / {item.total_tokens.toLocaleString()} tokens</span>
+                          </div>
+                        )) : <p className="text-sm text-slate-500">No model operations recorded yet</p>}
+                      </div>
+                    </div>
                   </div>
                 </>
               );

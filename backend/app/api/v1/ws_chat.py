@@ -1,11 +1,10 @@
 import json
 import uuid
-import jwt
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from app.agents.supervisor_graph import supervisor_graph
 from app.db.session import AsyncSessionLocal
-from app.core.security import decode_access_token
-from app.db.models import User
+from app.api.dependencies import resolve_principal, require_department
+from app.db.models import Conversation
 
 router = APIRouter(tags=["WebSocket Chat"])
 
@@ -16,28 +15,64 @@ async def websocket_chat(websocket: WebSocket) -> None:
     if not token:
         await websocket.close(code=1008)
         return
-    try:
-        payload = decode_access_token(token)
-        user_id = uuid.UUID(payload["sub"])
-    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
-        await websocket.close(code=1008)
-        return
+
     async with AsyncSessionLocal() as db:
-        user = await db.get(User, user_id)
-        if not user or not user.is_active:
+        try:
+            principal = await resolve_principal(token, db)
+        except HTTPException:
             await websocket.close(code=1008)
             return
+
+    department_id = principal.user.department_id
+    is_admin = principal.is_admin
+    roles = principal.roles
+
     await websocket.accept()
     try:
         while True:
             raw = await websocket.receive_text()
-            payload = json.loads(raw)
-            question = payload.get("message", "").strip()
-            thread_id = payload.get("conversation_id") or str(uuid.uuid4())
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError:
+                await websocket.send_json({"type": "error", "detail": "Invalid JSON"})
+                continue
+            if not isinstance(payload, dict):
+                await websocket.send_json({"type": "error", "detail": "Invalid message"})
+                continue
+
+            question = str(payload.get("message", "")).strip()
+            conversation_id = payload.get("conversation_id")
+            thread_id = conversation_id or str(uuid.uuid4())
 
             if not question:
                 await websocket.send_json({"type": "error", "detail": "Empty message"})
                 continue
+
+            async with AsyncSessionLocal() as db:
+                if conversation_id:
+                    try:
+                        conversation_uuid = uuid.UUID(str(conversation_id))
+                    except (TypeError, ValueError):
+                        await websocket.send_json({
+                            "type": "error",
+                            "detail": "Invalid conversation ID",
+                        })
+                        continue
+                    conversation = await db.get(Conversation, conversation_uuid)
+                    if not conversation:
+                        await websocket.send_json({
+                            "type": "error",
+                            "detail": "Conversation not found",
+                        })
+                        continue
+                    try:
+                        require_department(conversation.department_id, principal)
+                    except HTTPException as exc:
+                        await websocket.send_json({
+                            "type": "error",
+                            "detail": exc.detail,
+                        })
+                        continue
 
             await websocket.send_json({"type": "start", "conversation_id": thread_id})
 
@@ -45,7 +80,14 @@ async def websocket_chat(websocket: WebSocket) -> None:
                 final_state: dict = {}
                 async for event in supervisor_graph.astream(
                     {"question": question, "agent_trace": []},
-                    config={"configurable": {"thread_id": thread_id, "db": db}},
+                    config={"configurable": {
+                        "thread_id": thread_id,
+                        "db": db,
+                        "department_id": department_id,
+                        "is_admin": is_admin,
+                        "roles": roles,
+                        "user_id": str(principal.user.id),
+                    }},
                     stream_mode="updates",
                 ):
                     for node_name, update in event.items():

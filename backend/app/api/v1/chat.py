@@ -1,3 +1,4 @@
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from openai import APIStatusError
 from sqlalchemy import select
@@ -17,15 +18,34 @@ from app.api.dependencies import Principal, get_current_user, require_department
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
 
+def parse_conversation_id(value: str | None) -> uuid.UUID | None:
+    if value is None:
+        return None
+    try:
+        return uuid.UUID(value)
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid conversation ID",
+        ) from exc
+
+
 @router.post("/multi", response_model=ChatResponse)
 async def create_multi_agent_chat_message(
     payload: ChatRequest,
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(get_current_user),
 ) -> ChatResponse:
+    if not principal.is_admin and principal.user.department_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A department must be assigned before using chat",
+        )
     if payload.conversation_id:
         result = await db.execute(
-            select(Conversation).where(Conversation.id == payload.conversation_id)
+            select(Conversation).where(
+                Conversation.id == parse_conversation_id(payload.conversation_id)
+            )
         )
         conversation = result.scalar_one_or_none()
         if not conversation:
@@ -50,6 +70,8 @@ async def create_multi_agent_chat_message(
             "db": db,
             "department_id": principal.user.department_id,
             "is_admin": principal.is_admin,
+            "user_id": str(principal.user.id),
+            "roles": principal.roles,
         }},
     )
 
@@ -80,10 +102,17 @@ async def create_agent_chat_message(
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(get_current_user),
 ) -> ChatResponse:
+    if not principal.is_admin and principal.user.department_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A department must be assigned before using chat",
+        )
     # Reuse or create conversation
     if payload.conversation_id:
         result = await db.execute(
-            select(Conversation).where(Conversation.id == payload.conversation_id)
+            select(Conversation).where(
+                Conversation.id == parse_conversation_id(payload.conversation_id)
+            )
         )
         conversation = result.scalar_one_or_none()
         if not conversation:
@@ -108,6 +137,8 @@ async def create_agent_chat_message(
             "db": db,
             "department_id": principal.user.department_id,
             "is_admin": principal.is_admin,
+            "user_id": str(principal.user.id),
+            "roles": principal.roles,
         }},
     )
 
@@ -136,11 +167,18 @@ async def create_chat_message(
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(get_current_user),
 ) -> ChatResponse:
+    if not principal.is_admin and principal.user.department_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A department must be assigned before using chat",
+        )
     try:
         # 1. Fetch existing conversation or create a new one
         if payload.conversation_id:
             result = await db.execute(
-                select(Conversation).where(Conversation.id == payload.conversation_id)
+                select(Conversation).where(
+                    Conversation.id == parse_conversation_id(payload.conversation_id)
+                )
             )
             conversation = result.scalar_one_or_none()
             if not conversation:
@@ -173,6 +211,8 @@ async def create_chat_message(
                     "db": db,
                     "department_id": principal.user.department_id,
                     "is_admin": principal.is_admin,
+                    "user_id": str(principal.user.id),
+                    "roles": principal.roles,
                 }
             },
         )

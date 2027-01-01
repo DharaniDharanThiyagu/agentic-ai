@@ -1,3 +1,4 @@
+import uuid
 from typing import Literal
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
@@ -48,11 +49,18 @@ def route_condition(state: AgentState) -> Literal["rag_node", "general_node"]:
 async def rag_node(state: AgentState, config: RunnableConfig) -> dict:
     """Execute the grounded RAG pipeline using the request's AsyncSession."""
     db: AsyncSession = config["configurable"]["db"]
+    user_id_value = config["configurable"].get("user_id")
+    try:
+        user_id = uuid.UUID(str(user_id_value)) if user_id_value else None
+    except (TypeError, ValueError):
+        user_id = None
     reply, citations = await answer_with_rag(
         db,
         state["question"],
         department_id=config["configurable"].get("department_id"),
         is_admin=bool(config["configurable"].get("is_admin")),
+        user_id=user_id,
+        correlation_id=config["configurable"].get("thread_id"),
     )
     return {
         "reply": reply,

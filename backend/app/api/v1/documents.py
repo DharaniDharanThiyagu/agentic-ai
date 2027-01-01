@@ -24,6 +24,7 @@ from app.services.document_parser import (
     extract_text,
 )
 from app.services.embedding_service import embed_query, embed_texts
+from app.services.rag_service import apply_document_scope
 from app.api.dependencies import (
     Principal,
     get_current_user,
@@ -544,8 +545,11 @@ async def search_documents(
         .join(Document, DocumentChunk.document_id == Document.id)
         .where(DocumentChunk.embedding.is_not(None))
     )
-    if principal is not None and not principal.is_admin:
-        stmt = stmt.where(Document.department_id == principal.user.department_id)
+    stmt = apply_document_scope(
+        stmt,
+        principal.user.department_id if principal is not None else None,
+        True if principal is None else principal.is_admin,
+    )
     stmt = stmt.order_by(distance).limit(payload.top_k)
 
     rows = (await db.execute(stmt)).all()

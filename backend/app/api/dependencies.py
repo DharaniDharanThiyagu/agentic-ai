@@ -25,6 +25,32 @@ class Principal:
         return "admin" in self.roles
 
 
+async def resolve_principal(access_token: str, db: AsyncSession) -> Principal:
+    """Resolve identity and authorization data exclusively from trusted DB records."""
+    try:
+        payload = decode_access_token(access_token)
+        user_id = uuid.UUID(payload["sub"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired access token",
+        ) from exc
+
+    user = await db.get(User, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account is inactive",
+        )
+
+    result = await db.execute(
+        select(Role.slug)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .where(UserRole.user_id == user.id)
+    )
+    return Principal(user=user, roles=list(result.scalars().all()))
+
+
 async def get_current_user(
     authorization: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
@@ -32,28 +58,7 @@ async def get_current_user(
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
 
-    token = authorization.split(" ", 1)[1].strip()
-    try:
-        payload = decode_access_token(token)
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token")
-
-    try:
-        user_id = uuid.UUID(payload["sub"])
-    except (KeyError, TypeError, ValueError):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid access token")
-
-    user = await db.get(User, user_id)
-    if not user or not user.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account is inactive")
-
-    result = await db.execute(
-        select(Role.slug)
-        .join(UserRole, UserRole.role_id == Role.id)
-        .where(UserRole.user_id == user.id)
-    )
-    roles = list(result.scalars().all())
-    return Principal(user=user, roles=roles)
+    return await resolve_principal(authorization.split(" ", 1)[1].strip(), db)
 
 
 def require_roles(*allowed_roles: str):

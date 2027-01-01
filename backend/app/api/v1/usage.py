@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends
+from datetime import date, datetime, time
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +14,9 @@ router = APIRouter(prefix="/usage", tags=["Usage"])
 async def usage_summary(
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(require_roles("admin")),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    model: str | None = Query(default=None),
 ) -> dict:
     conversation_count = (
         await db.execute(select(func.count()).select_from(Conversation))
@@ -31,25 +35,44 @@ async def usage_summary(
         )
     ).scalar_one()
 
-    token_totals = (
-        await db.execute(
-            select(
-                func.coalesce(func.sum(ModelUsage.input_tokens), 0),
-                func.coalesce(func.sum(ModelUsage.output_tokens), 0),
-                func.coalesce(func.sum(ModelUsage.total_tokens), 0),
-                func.count(ModelUsage.id),
-            )
+    usage_query = select(ModelUsage)
+    if date_from:
+        usage_query = usage_query.where(
+            ModelUsage.created_at >= datetime.combine(date_from, time.min)
         )
-    ).one()
+    if date_to:
+        usage_query = usage_query.where(
+            ModelUsage.created_at <= datetime.combine(date_to, time.max)
+        )
+    if model:
+        usage_query = usage_query.where(ModelUsage.model == model)
+
+    base_usage = usage_query.with_only_columns(
+        func.coalesce(func.sum(ModelUsage.input_tokens), 0),
+        func.coalesce(func.sum(ModelUsage.output_tokens), 0),
+        func.coalesce(func.sum(ModelUsage.total_tokens), 0),
+        func.count(ModelUsage.id),
+        func.count(ModelUsage.id).filter(ModelUsage.usage_available.is_(True)),
+        func.count(ModelUsage.id).filter(ModelUsage.usage_available.is_(False)),
+    ).order_by(None)
+    token_totals = (await db.execute(base_usage)).one()
+
+    rag_usage_query = usage_query.with_only_columns(
+        func.coalesce(func.sum(ModelUsage.input_tokens), 0),
+        func.coalesce(func.sum(ModelUsage.output_tokens), 0),
+        func.coalesce(func.sum(ModelUsage.total_tokens), 0),
+        func.count(ModelUsage.id),
+    ).where(ModelUsage.operation == "rag_answer").order_by(None)
+    rag_totals = (await db.execute(rag_usage_query)).one()
 
     model_rows = (
         await db.execute(
-            select(
+            usage_query.with_only_columns(
                 ModelUsage.model,
                 func.coalesce(func.sum(ModelUsage.input_tokens), 0),
                 func.coalesce(func.sum(ModelUsage.output_tokens), 0),
                 func.coalesce(func.sum(ModelUsage.total_tokens), 0),
-            )
+            ).where(ModelUsage.model.is_not(None))
             .group_by(ModelUsage.model)
             .order_by(func.sum(ModelUsage.total_tokens).desc())
         )
@@ -57,7 +80,7 @@ async def usage_summary(
 
     day_rows = (
         await db.execute(
-            select(
+            usage_query.with_only_columns(
                 func.date(ModelUsage.created_at),
                 func.coalesce(func.sum(ModelUsage.input_tokens), 0),
                 func.coalesce(func.sum(ModelUsage.output_tokens), 0),
@@ -66,6 +89,20 @@ async def usage_summary(
             .group_by(func.date(ModelUsage.created_at))
             .order_by(func.date(ModelUsage.created_at).desc())
             .limit(14)
+        )
+    ).all()
+
+    operation_rows = (
+        await db.execute(
+            usage_query.with_only_columns(
+                ModelUsage.operation,
+                func.count(ModelUsage.id),
+                func.coalesce(func.sum(ModelUsage.input_tokens), 0),
+                func.coalesce(func.sum(ModelUsage.output_tokens), 0),
+                func.coalesce(func.sum(ModelUsage.total_tokens), 0),
+            )
+            .group_by(ModelUsage.operation)
+            .order_by(func.sum(ModelUsage.total_tokens).desc())
         )
     ).all()
 
@@ -80,6 +117,24 @@ async def usage_summary(
             "output_tokens": int(token_totals[1]),
             "total_tokens": int(token_totals[2]),
             "requests": int(token_totals[3]),
+            "available_requests": int(token_totals[4]),
+            "unavailable_requests": int(token_totals[5]),
+            "rag_answer": {
+                "input_tokens": int(rag_totals[0]),
+                "output_tokens": int(rag_totals[1]),
+                "total_tokens": int(rag_totals[2]),
+                "requests": int(rag_totals[3]),
+            },
+            "by_operation": [
+                {
+                    "operation": operation,
+                    "requests": int(requests),
+                    "input_tokens": int(input_tokens),
+                    "output_tokens": int(output_tokens),
+                    "total_tokens": int(total_tokens),
+                }
+                for operation, requests, input_tokens, output_tokens, total_tokens in operation_rows
+            ],
             "by_model": [
                 {
                     "model": model,

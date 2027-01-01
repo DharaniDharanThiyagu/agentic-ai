@@ -82,27 +82,33 @@ async def read_only_sql_tool(query_type: FixedQueryType, config: RunnableConfig)
         if is_admin:
             scoped_query = cleaned
         else:
+            if department_id is None:
+                return "Query returned 0 rows."
             scoped_query = cleaned.replace(
                 "WHERE is_deleted = false",
                 "WHERE is_deleted = false AND department_id = :department_id",
             )
-            params["department_id"] = department_id
+            params["department_id"] = getattr(department_id, "hex", str(department_id))
     elif query_type in {"conversation_count", "recent_conversations"}:
         if is_admin:
             scoped_query = cleaned
         elif query_type == "conversation_count":
+            if department_id is None:
+                return "Query returned 0 rows."
             scoped_query = (
                 "SELECT count(*) AS conversation_count FROM conversations "
                 "WHERE department_id = :department_id"
             )
-            params["department_id"] = department_id
+            params["department_id"] = getattr(department_id, "hex", str(department_id))
         else:
+            if department_id is None:
+                return "Query returned 0 rows."
             scoped_query = (
                 "SELECT id, title, created_at FROM conversations "
                 "WHERE department_id = :department_id "
                 "ORDER BY created_at DESC LIMIT 10"
             )
-            params["department_id"] = department_id
+            params["department_id"] = getattr(department_id, "hex", str(department_id))
     try:
         result = await db.execute(text(scoped_query), params)
         rows = result.fetchall()
