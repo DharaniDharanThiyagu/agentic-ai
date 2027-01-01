@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "openai/gpt-oss-120b"
     seed_token: str = ""
+    admin_api_token: str = ""
     rag_top_k: int = 4
     rag_min_similarity: float = 0.25
     jwt_secret: str = "change-me-in-production"

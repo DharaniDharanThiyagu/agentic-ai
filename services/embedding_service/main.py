@@ -1,7 +1,7 @@
 from functools import lru_cache
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
-from sentence_transformers import SentenceTransformer
+from fastembed import TextEmbedding
 
 MODEL_NAME = "BAAI/bge-small-en-v1.5"
 
@@ -9,8 +9,8 @@ app = FastAPI(title="Embedding Microservice", version="1.0.0")
 
 
 @lru_cache
-def get_model() -> SentenceTransformer:
-    return SentenceTransformer(MODEL_NAME)
+def get_model() -> TextEmbedding:
+    return TextEmbedding(model_name=MODEL_NAME)
 
 
 class EmbedRequest(BaseModel):
@@ -30,11 +30,7 @@ async def health() -> dict:
 
 @app.post("/embed", response_model=EmbedResponse)
 async def embed(payload: EmbedRequest) -> EmbedResponse:
-    vectors = get_model().encode(
-        payload.texts,
-        normalize_embeddings=True,
-        show_progress_bar=False,
-    ).tolist()
+    vectors = [vector.tolist() for vector in get_model().embed(payload.texts)]
     return EmbedResponse(
         model=MODEL_NAME,
         dimension=len(vectors[0]),

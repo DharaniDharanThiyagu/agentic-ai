@@ -3,12 +3,16 @@ import uuid
 
 import jwt
 from fastapi import Depends, Header, HTTPException, status
+import secrets
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decode_access_token
 from app.db.models import Role, User, UserRole
 from app.db.session import get_db
+from app.core.config import get_settings
+
+settings = get_settings()
 
 
 @dataclass
@@ -65,3 +69,19 @@ def require_department(user_department_id: uuid.UUID | None, principal: Principa
         return
     if not principal.user.department_id or principal.user.department_id != user_department_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Department access denied")
+
+
+async def require_login_or_admin_token(
+    authorization: str | None = Header(default=None),
+    x_admin_token: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> Principal | None:
+    """Allow an authenticated user or a configured administrative API token."""
+    if x_admin_token:
+        if settings.admin_api_token and secrets.compare_digest(
+            x_admin_token, settings.admin_api_token
+        ):
+            return None
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid admin token")
+
+    return await get_current_user(authorization=authorization, db=db)

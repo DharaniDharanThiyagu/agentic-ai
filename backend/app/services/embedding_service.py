@@ -1,8 +1,5 @@
 import asyncio
-import hashlib
-import math
 import os
-import re
 import httpx
 
 from app.core.config import get_settings
@@ -10,24 +7,26 @@ from app.core.config import get_settings
 settings = get_settings()
 
 
-def _hash_embedding(text: str, dimensions: int = 384) -> list[float]:
-    """Create a normalized deterministic lexical embedding without model runtimes."""
-    vector = [0.0] * dimensions
-    tokens = re.findall(r"[A-Za-z0-9]+", text.lower())
-    for token in tokens:
-        digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
-        index = int.from_bytes(digest[:4], "big") % dimensions
-        sign = 1.0 if digest[4] % 2 == 0 else -1.0
-        vector[index] += sign
+_model = None
 
-    norm = math.sqrt(sum(value * value for value in vector))
-    if norm:
-        return [value / norm for value in vector]
-    return vector
+
+def _get_model():
+    global _model
+    if _model is None:
+        try:
+            from fastembed import TextEmbedding
+        except ImportError as exc:
+            raise RuntimeError(
+                "FastEmbed is required. Run the app in the Python 3.11 container "
+                "or install fastembed."
+            ) from exc
+        _model = TextEmbedding(model_name=settings.embedding_model_name)
+    return _model
 
 
 def _encode_sync(texts: list[str]) -> list[list[float]]:
-    return [_hash_embedding(text) for text in texts]
+    embeddings = _get_model().embed(texts)
+    return [vector.tolist() for vector in embeddings]
 
 
 async def embed_texts(texts: list[str]) -> list[list[float]]:
@@ -43,7 +42,9 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
             )
             response.raise_for_status()
             return response.json()["embeddings"]
-    return await asyncio.to_thread(_encode_sync, texts)
+    if not os.getenv("EMBEDDING_SERVICE_URL"):
+        return await asyncio.to_thread(_encode_sync, texts)
+    raise RuntimeError("Embedding service configuration did not return embeddings")
 
 
 async def embed_query(query: str) -> list[float]:

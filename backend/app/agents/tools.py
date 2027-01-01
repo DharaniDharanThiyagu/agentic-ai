@@ -1,5 +1,5 @@
-import re
 from datetime import datetime, timezone
+from typing import Literal
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from sqlalchemy import text
@@ -7,10 +7,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.rag_service import retrieve_relevant_chunks
 
-FORBIDDEN_SQL_PATTERN = re.compile(
-    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|EXEC|EXECUTE)\b",
-    re.IGNORECASE,
-)
+FixedQueryType = Literal[
+    "document_count",
+    "document_status_count",
+    "recent_documents",
+    "conversation_count",
+    "recent_conversations",
+]
+
+FIXED_QUERIES: dict[str, str] = {
+    "document_count": "SELECT count(*) AS document_count FROM documents WHERE is_deleted = false",
+    "document_status_count": (
+        "SELECT status, count(*) AS document_count FROM documents "
+        "WHERE is_deleted = false GROUP BY status ORDER BY document_count DESC"
+    ),
+    "recent_documents": (
+        "SELECT id, filename, status, chunk_count, created_at FROM documents "
+        "WHERE is_deleted = false ORDER BY created_at DESC LIMIT 10"
+    ),
+    "conversation_count": "SELECT count(*) AS conversation_count FROM conversations",
+    "recent_conversations": (
+        "SELECT id, title, created_at FROM conversations "
+        "ORDER BY created_at DESC LIMIT 10"
+    ),
+}
 
 
 @tool
@@ -40,28 +60,11 @@ async def search_documents_tool(query: str, config: RunnableConfig) -> str:
 
 
 @tool
-async def read_only_sql_tool(sql: str, config: RunnableConfig) -> str:
-    """Execute a safe, read-only PostgreSQL SELECT query for analytics.
-
-    Available tables and key columns:
-    - documents(id, filename, content_type, status, chunk_count, created_at)
-    - document_chunks(id, document_id, chunk_index, content, created_at)
-    - conversations(id, title, created_at)
-    - messages(id, conversation_id, role, content, agent_used, created_at)
-    """
-    cleaned = sql.strip().rstrip(";")
-
-    if not cleaned.upper().startswith("SELECT"):
-        return "ERROR: Only SELECT queries are allowed."
-    if ";" in cleaned:
-        return "ERROR: Multiple SQL statements are not allowed."
-    if FORBIDDEN_SQL_PATTERN.search(cleaned):
-        return "ERROR: Query contains forbidden write/DDL keywords."
-
-    # Enforce a safe row cap if the query doesn't already specify LIMIT
-    if "LIMIT" not in cleaned.upper():
-        cleaned = f"{cleaned} LIMIT 50"
-
+async def read_only_sql_tool(query_type: FixedQueryType, config: RunnableConfig) -> str:
+    """Run one approved, fixed read-only analytics query."""
+    cleaned = FIXED_QUERIES.get(query_type)
+    if cleaned is None:
+        return "ERROR: Unsupported fixed query."
     db: AsyncSession = config["configurable"]["db"]
     try:
         result = await db.execute(text(cleaned))

@@ -5,6 +5,16 @@ databases:
 
 services:
   - type: web
+    name: agentic-ai-embeddings
+    runtime: docker
+    repo: https://github.com/DharaniDharanThiyagu/agentic-ai
+    branch: main
+    dockerContext: ./services/embedding_service
+    dockerfilePath: ./services/embedding_service/Dockerfile
+    plan: free
+    healthCheckPath: /health
+
+  - type: web
     name: agentic-ai-api
     runtime: docker
     repo: https://github.com/DharaniDharanThiyagu/agentic-ai
@@ -48,6 +58,14 @@ services:
         value: 26214400
       - key: BOOTSTRAP_TOKEN
         sync: false
+      - key: SEED_TOKEN
+        sync: false
+      - key: ADMIN_API_TOKEN
+        sync: false
+      - key: EMBEDDING_SERVICE_URL
+        value: https://agentic-ai-embeddings.onrender.com/embed
+      - key: EMBEDDING_MODEL_NAME
+        value: BAAI/bge-small-en-v1.5
 
   - type: web
     name: agentic-ai

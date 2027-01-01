@@ -19,14 +19,36 @@ from app.services.rag_service import answer_with_rag
 DATASET_NAME = "enterprise-rag-smoke-eval"
 
 SAMPLE_EXAMPLES = [
-    {
-        "inputs": {"question": "Summarize the key points from the uploaded document."},
-        "outputs": {"must_cite": True},
-    },
-    {
-        "inputs": {"question": "Who won the 1998 FIFA World Cup?"},
-        "outputs": {"must_cite": False},
-    },
+    {"inputs": {"question": "What is the standard workweek?"}, "outputs": {"must_cite": True, "filename": "employee-handbook.txt"}},
+    {"inputs": {"question": "How many hours are employees expected to work each week?"}, "outputs": {"must_cite": True, "filename": "employee-handbook.txt"}},
+    {"inputs": {"question": "What approval is required for remote work?"}, "outputs": {"must_cite": True, "filename": "employee-handbook.txt"}},
+    {"inputs": {"question": "When should employees review company policies?"}, "outputs": {"must_cite": True, "filename": "employee-handbook.txt"}},
+    {"inputs": {"question": "Who should receive workplace safety concerns?"}, "outputs": {"must_cite": True, "filename": "employee-handbook.txt"}},
+    {"inputs": {"question": "Must remote employees remain available during collaboration hours?"}, "outputs": {"must_cite": True, "filename": "employee-handbook.txt"}},
+    {"inputs": {"question": "Which department handles onboarding policy review?"}, "outputs": {"must_cite": True, "filename": "employee-handbook.txt"}},
+    {"inputs": {"question": "How much advance notice is needed for planned leave?"}, "outputs": {"must_cite": True, "filename": "leave-and-time-off-policy.txt"}},
+    {"inputs": {"question": "When should planned vacation requests be submitted?"}, "outputs": {"must_cite": True, "filename": "leave-and-time-off-policy.txt"}},
+    {"inputs": {"question": "How quickly should medical leave be reported?"}, "outputs": {"must_cite": True, "filename": "leave-and-time-off-policy.txt"}},
+    {"inputs": {"question": "Who coordinates protected leave requirements?"}, "outputs": {"must_cite": True, "filename": "leave-and-time-off-policy.txt"}},
+    {"inputs": {"question": "Who coordinates payroll during leave?"}, "outputs": {"must_cite": True, "filename": "leave-and-time-off-policy.txt"}},
+    {"inputs": {"question": "What should be arranged for returning to work after leave?"}, "outputs": {"must_cite": True, "filename": "leave-and-time-off-policy.txt"}},
+    {"inputs": {"question": "How should an emergency leave request be communicated?"}, "outputs": {"must_cite": True, "filename": "leave-and-time-off-policy.txt"}},
+    {"inputs": {"question": "Whom should an employee notify of an emergency absence?"}, "outputs": {"must_cite": True, "filename": "leave-and-time-off-policy.txt"}},
+    {"inputs": {"question": "When should emergency leave be reported?"}, "outputs": {"must_cite": True, "filename": "leave-and-time-off-policy.txt"}},
+    {"inputs": {"question": "What type of accounts must employees use?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "Is multi-factor authentication required?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "May employees share passwords?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "Where should suspected phishing be reported?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "Whom should employees contact for a credential compromise?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "Where may confidential data be stored?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "What storage systems are approved for confidential data?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "Must devices use disk encryption?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "Are security updates required on devices?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "What is the policy for suspected credential theft?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "Should approved accounts require MFA?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "Can passwords be given to coworkers?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
+    {"inputs": {"question": "Who handles workplace safety reports?"}, "outputs": {"must_cite": True, "filename": "employee-handbook.txt"}},
+    {"inputs": {"question": "What happens if a device is missing security updates?"}, "outputs": {"must_cite": True, "filename": "information-security-policy.txt"}},
 ]
 
 

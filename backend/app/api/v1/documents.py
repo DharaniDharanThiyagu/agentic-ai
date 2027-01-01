@@ -24,7 +24,13 @@ from app.services.document_parser import (
     extract_text,
 )
 from app.services.embedding_service import embed_query, embed_texts
-from app.api.dependencies import Principal, get_current_user, require_department, require_roles
+from app.api.dependencies import (
+    Principal,
+    get_current_user,
+    require_department,
+    require_login_or_admin_token,
+    require_roles,
+)
 from app.services.file_validation import (
     ALLOWED_DOCUMENT_EXTENSIONS,
     safe_original_filename,
@@ -129,7 +135,8 @@ async def seed_representative_documents(
 async def upload_document(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    principal: Principal = Depends(get_current_user),
+    principal: Principal | None = Depends(require_login_or_admin_token),
+    department_id: uuid.UUID | None = Query(default=None),
 ) -> Document:
     raw_bytes = await file.read()
     try:
@@ -144,7 +151,12 @@ async def upload_document(
             detail=str(exc),
         ) from exc
 
-    if principal.user.department_id is None:
+    if principal is not None:
+        target_department_id = principal.user.department_id
+    else:
+        target_department_id = department_id
+
+    if target_department_id is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A department must be assigned before uploading files",
@@ -163,8 +175,8 @@ async def upload_document(
         storage_path=storage_path,
         content_type=detected_mime,
         status="uploaded",
-        department_id=principal.user.department_id,
-        uploaded_by_user_id=principal.user.id,
+        department_id=target_department_id,
+        uploaded_by_user_id=principal.user.id if principal is not None else None,
         is_deleted=False,
         updated_at=datetime.now(timezone.utc),
     )
@@ -192,7 +204,7 @@ async def upload_document(
             document.chunk_count = 0
 
     db.add(AuditLog(
-        actor_user_id=principal.user.id,
+        actor_user_id=principal.user.id if principal is not None else None,
         action="document.upload",
         entity_type="document",
         entity_id=str(document.id),
@@ -200,6 +212,7 @@ async def upload_document(
             "filename": safe_name,
             "file_size": len(raw_bytes),
             "department_id": str(document.department_id),
+            "auth": "user" if principal is not None else "admin-token",
         },
     ))
     await db.commit()
@@ -254,13 +267,19 @@ async def list_documents(
 async def upload_multiple_documents(
     files: list[UploadFile] = File(...),
     db: AsyncSession = Depends(get_db),
-    principal: Principal = Depends(get_current_user),
+    principal: Principal | None = Depends(require_login_or_admin_token),
+    department_id: uuid.UUID | None = Query(default=None),
 ) -> dict:
     uploaded: list[Document] = []
     failed: list[dict] = []
     for file in files[:20]:
         try:
-            uploaded.append(await upload_document(file=file, db=db, principal=principal))
+            uploaded.append(await upload_document(
+                file=file,
+                db=db,
+                principal=principal,
+                department_id=department_id,
+            ))
         except HTTPException as exc:
             failed.append({"filename": file.filename or "unnamed", "detail": exc.detail})
     return {
@@ -494,7 +513,7 @@ async def bulk_delete_documents(
 async def search_documents(
     payload: SearchRequest,
     db: AsyncSession = Depends(get_db),
-    principal: Principal = Depends(get_current_user),
+    principal: Principal | None = Depends(require_login_or_admin_token),
 ) -> list[SearchResult]:
     query_vector = await embed_query(payload.query)
     distance = DocumentChunk.embedding.cosine_distance(query_vector).label("distance")
@@ -504,7 +523,7 @@ async def search_documents(
         .join(Document, DocumentChunk.document_id == Document.id)
         .where(DocumentChunk.embedding.is_not(None))
     )
-    if not principal.is_admin:
+    if principal is not None and not principal.is_admin:
         stmt = stmt.where(Document.department_id == principal.user.department_id)
     stmt = stmt.order_by(distance).limit(payload.top_k)
 

@@ -76,28 +76,40 @@ async def rag_worker(state: SupervisorState, config: RunnableConfig) -> dict:
 
 async def sql_worker(state: SupervisorState, config: RunnableConfig) -> dict:
     """Specialist for safe, read-only database analytics."""
-    sql_prompt = ChatPromptTemplate.from_messages([
-        (
-            "system",
-            "Generate ONE safe PostgreSQL SELECT query (no markdown, no explanation) for:\n"
-            "Tables: documents(id, filename, content_type, status, chunk_count, created_at), "
-            "document_chunks(id, document_id, chunk_index, content), "
-            "conversations(id, title, created_at), messages(id, conversation_id, role, agent_used).",
-        ),
+    classifier = ChatPromptTemplate.from_messages([
+        ("system", (
+            "Choose exactly one fixed analytics query type for the question. "
+            "Use document_count for total document counts, document_status_count "
+            "for counts by status, recent_documents for recent document lists, "
+            "conversation_count for total conversation counts, and "
+            "recent_conversations for recent conversation lists."
+        )),
         ("human", "{question}"),
     ])
-    sql_query = (await (sql_prompt | _get_llm() | StrOutputParser()).ainvoke(
+    query_type = (await (classifier | _get_llm() | StrOutputParser()).ainvoke(
         {"question": state["question"]}
     )).strip()
+    allowed = {
+        "document_count",
+        "document_status_count",
+        "recent_documents",
+        "conversation_count",
+        "recent_conversations",
+    }
+    if query_type not in allowed:
+        query_type = "document_count"
 
-    raw_table = await read_only_sql_tool.ainvoke({"sql": sql_query}, config=config)
+    raw_table = await read_only_sql_tool.ainvoke(
+        {"query_type": query_type},
+        config=config,
+    )
 
     explain_prompt = ChatPromptTemplate.from_messages([
         ("system", "Summarize these SQL query results clearly and concisely for the user."),
-        ("human", "Question: {question}\nSQL: {sql}\nResults:\n{results}"),
+        ("human", "Question: {question}\nFixed query: {sql}\nResults:\n{results}"),
     ])
     reply = await (explain_prompt | _get_llm() | StrOutputParser()).ainvoke(
-        {"question": state["question"], "sql": sql_query, "results": raw_table}
+        {"question": state["question"], "sql": query_type, "results": raw_table}
     )
     trace = list(state.get("agent_trace", [])) + ["sql_worker"]
     return {"draft_reply": reply, "citations": [], "agent_trace": trace}

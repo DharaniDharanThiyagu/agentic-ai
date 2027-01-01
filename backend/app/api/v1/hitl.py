@@ -4,7 +4,7 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from app.agents.hitl_graph import hitl_graph
-from app.api.dependencies import Principal, get_current_user
+from app.api.dependencies import Principal, require_login_or_admin_token
 
 router = APIRouter(prefix="/hitl", tags=["Human-in-the-Loop"])
 
@@ -22,7 +22,7 @@ class ResumeHITLRequest(BaseModel):
 @router.post("/start")
 async def start_hitl_action(
     payload: StartHITLRequest,
-    principal: Principal = Depends(get_current_user),
+    principal: Principal | None = Depends(require_login_or_admin_token),
 ) -> dict:
     thread_id = str(uuid.uuid4())
     result = await hitl_graph.ainvoke(
@@ -40,7 +40,7 @@ async def start_hitl_action(
 @router.post("/resume")
 async def resume_hitl_action(
     payload: ResumeHITLRequest,
-    principal: Principal = Depends(get_current_user),
+    principal: Principal | None = Depends(require_login_or_admin_token),
 ) -> dict:
     result = await hitl_graph.ainvoke(
         Command(resume={"approved": payload.approved}),

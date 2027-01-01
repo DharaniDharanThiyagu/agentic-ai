@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_RETRIES=10
 
 RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-RUN pip install --no-cache-dir fastapi "uvicorn[standard]" sentence-transformers pydantic
+RUN pip install --no-cache-dir fastapi "uvicorn[standard]" fastembed pydantic
 
 COPY main.py .
 
