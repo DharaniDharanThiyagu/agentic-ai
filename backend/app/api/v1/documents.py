@@ -372,12 +372,12 @@ async def get_document(
     return document
 
 
-@router.get("/{document_id}/download")
+@router.get("/{document_id}/download", response_model=None)
 async def download_document(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(get_current_user),
-) -> FileResponse:
+) -> FileResponse | Response:
     document = await db.get(Document, document_id)
     if not document or document.is_deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
@@ -388,22 +388,32 @@ async def download_document(
                 content=document.file_content,
                 media_type=document.content_type,
                 headers={
-                    "Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.original_filename or document.filename)}"
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.original_filename or document.filename)}",
+                    "Content-Length": str(len(document.file_content)),
+                    "Cache-Control": "private, no-store",
                 },
             )
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found")
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Stored file content is unavailable; please re-upload the document",
+        )
     if document.file_content and not Path(document.storage_path).is_file():
         return Response(
             content=document.file_content,
             media_type=document.content_type,
             headers={
-                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.original_filename or document.filename)}"
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.original_filename or document.filename)}",
+                "Content-Length": str(len(document.file_content)),
+                "Cache-Control": "private, no-store",
             },
         )
     try:
         path = resolve_stored_file(document.storage_path)
     except (FileNotFoundError, ValueError) as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found") from exc
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Stored file content is unavailable; please re-upload the document",
+        ) from exc
     return FileResponse(
         path,
         media_type=document.content_type,
@@ -414,12 +424,12 @@ async def download_document(
     )
 
 
-@router.get("/{document_id}/preview")
+@router.get("/{document_id}/preview", response_model=None)
 async def preview_document(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(get_current_user),
-) -> FileResponse:
+) -> FileResponse | Response:
     document = await db.get(Document, document_id)
     if not document or document.is_deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
@@ -428,15 +438,47 @@ async def preview_document(
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Preview is not supported for this file type")
     if not document.storage_path:
         if document.file_content:
-            return Response(content=document.file_content, media_type=document.content_type)
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found")
+            return Response(
+                content=document.file_content,
+                media_type=document.content_type,
+                headers={
+                    "Content-Disposition": f"inline; filename*=UTF-8''{quote(document.original_filename or document.filename)}",
+                    "Content-Length": str(len(document.file_content)),
+                    "Cache-Control": "private, no-store",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Stored file content is unavailable; please re-upload the document",
+        )
     if document.file_content and not Path(document.storage_path).is_file():
-        return Response(content=document.file_content, media_type=document.content_type)
+        return Response(
+            content=document.file_content,
+            media_type=document.content_type,
+            headers={
+                "Content-Disposition": f"inline; filename*=UTF-8''{quote(document.original_filename or document.filename)}",
+                "Content-Length": str(len(document.file_content)),
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
     try:
         path = resolve_stored_file(document.storage_path)
     except (FileNotFoundError, ValueError) as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found") from exc
-    return FileResponse(path, media_type=document.content_type)
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Stored file content is unavailable; please re-upload the document",
+        ) from exc
+    return FileResponse(
+        path,
+        media_type=document.content_type,
+        headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(document.original_filename or document.filename)}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.put("/{document_id}")

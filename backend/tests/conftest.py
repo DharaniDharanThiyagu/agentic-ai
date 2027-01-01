@@ -123,8 +123,7 @@ async def seed_authorization_data(sessionmaker):
             UserRole(user_id=admin.id, role_id=admin_role.id),
             UserRole(user_id=no_department.id, role_id=employee_role.id),
         ])
-        db.add_all([
-            Document(
+        document_a = Document(
                 id=uuid.uuid4(),
                 filename="a.txt",
                 original_filename="a.txt",
@@ -133,8 +132,21 @@ async def seed_authorization_data(sessionmaker):
                 chunk_count=1,
                 department_id=dept_a.id,
                 is_deleted=False,
-            ),
-            Document(
+            )
+        document_a_pdf = Document(
+                id=uuid.uuid4(),
+                filename="sample.pdf",
+                original_filename="sample.pdf",
+                content_type="application/pdf",
+                file_extension=".pdf",
+                file_size=9,
+                status="parsed",
+                chunk_count=1,
+                department_id=dept_a.id,
+                is_deleted=False,
+                file_content=b"%PDF-1.4",
+            )
+        document_b = Document(
                 id=uuid.uuid4(),
                 filename="b.txt",
                 original_filename="b.txt",
@@ -143,8 +155,8 @@ async def seed_authorization_data(sessionmaker):
                 chunk_count=1,
                 department_id=dept_b.id,
                 is_deleted=False,
-            ),
-            Document(
+            )
+        document_deleted = Document(
                 id=uuid.uuid4(),
                 filename="deleted.txt",
                 original_filename="deleted.txt",
@@ -153,8 +165,21 @@ async def seed_authorization_data(sessionmaker):
                 chunk_count=1,
                 department_id=dept_a.id,
                 is_deleted=True,
-            ),
-            Document(
+            )
+        document_b_pdf = Document(
+            id=uuid.uuid4(),
+            filename="department-b.pdf",
+            original_filename="department-b.pdf",
+            content_type="application/pdf",
+            file_extension=".pdf",
+            file_size=9,
+            status="parsed",
+            chunk_count=1,
+            department_id=dept_b.id,
+            is_deleted=False,
+            file_content=b"%PDF-1.4",
+        )
+        document_no_department = Document(
                 id=uuid.uuid4(),
                 filename="no-department.txt",
                 original_filename="no-department.txt",
@@ -163,7 +188,28 @@ async def seed_authorization_data(sessionmaker):
                 chunk_count=1,
                 department_id=None,
                 is_deleted=False,
-            ),
+            )
+        document_missing_pdf = Document(
+            id=uuid.uuid4(),
+            filename="missing.pdf",
+            original_filename="missing.pdf",
+            content_type="application/pdf",
+            file_extension=".pdf",
+            file_size=None,
+            status="parsed",
+            chunk_count=0,
+            department_id=dept_a.id,
+            is_deleted=False,
+            file_content=None,
+        )
+        db.add_all([
+            document_a,
+            document_a_pdf,
+            document_b,
+            document_b_pdf,
+            document_deleted,
+            document_no_department,
+            document_missing_pdf,
         ])
         conversation_b = Conversation(
             id=uuid.uuid4(),
@@ -181,4 +227,7 @@ async def seed_authorization_data(sessionmaker):
             "admin": admin.id,
             "no_department": no_department.id,
             "conversation_b": conversation_b.id,
+            "document_a_pdf": document_a_pdf.id,
+            "document_missing_pdf": document_missing_pdf.id,
+            "document_b_pdf": document_b_pdf.id,
         }

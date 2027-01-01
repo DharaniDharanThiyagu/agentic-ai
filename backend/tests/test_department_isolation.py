@@ -164,6 +164,42 @@ def test_fixed_document_query_is_department_scoped(authorization_client):
     assert "b.txt" not in result
 
 
+def test_authorized_pdf_preview_serves_database_content(authorization_client):
+    client, sessionmaker = authorization_client
+    ids = asyncio.run(seed_authorization_data(sessionmaker))
+    token = token_for(ids["employee_a"], ["employee"], ids["dept_a"])
+    response = client.get(
+        f"/api/v1/documents/{ids['document_a_pdf']}/preview",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.content.startswith(b"%PDF-")
+
+
+def test_missing_document_content_returns_clear_gone_response(authorization_client):
+    client, sessionmaker = authorization_client
+    ids = asyncio.run(seed_authorization_data(sessionmaker))
+    token = token_for(ids["employee_a"], ["employee"], ids["dept_a"])
+    response = client.get(
+        f"/api/v1/documents/{ids['document_missing_pdf']}/preview",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 410
+    assert "re-upload" in response.json()["detail"]
+
+
+def test_employee_cannot_preview_other_department_pdf(authorization_client):
+    client, sessionmaker = authorization_client
+    ids = asyncio.run(seed_authorization_data(sessionmaker))
+    token = token_for(ids["employee_a"], ["employee"], ids["dept_a"])
+    response = client.get(
+        f"/api/v1/documents/{ids['document_b_pdf']}/preview",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 403
+
+
 def test_retrieval_query_normalization_is_deterministic():
     assert normalize_retrieval_query("  What   are   leave rules?  ") == "What are leave rules?"
 

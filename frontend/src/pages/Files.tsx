@@ -69,6 +69,9 @@ export function FilesPage() {
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewName, setPreviewName] = useState("");
+  const [previewType, setPreviewType] = useState<"pdf" | "image" | null>(null);
 
   const isManager = user?.roles.includes("admin") ||
     user?.roles.includes("department_manager");
@@ -133,6 +136,13 @@ export function FilesPage() {
   useEffect(() => {
     if (page > pageCount) setPage(pageCount);
   }, [page, pageCount]);
+
+  useEffect(
+    () => () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    },
+    [previewUrl],
+  );
 
   const startUpload = useCallback(
     async (file: File, existingId?: string) => {
@@ -262,12 +272,39 @@ export function FilesPage() {
   async function handlePreview(document: ManagedDocument) {
     try {
       const blob = await previewDocument(document.id);
-      const url = URL.createObjectURL(blob);
-      window.open(url, "_blank", "noopener,noreferrer");
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      if (blob.size === 0) {
+        throw new Error("The preview response was empty.");
+      }
+
+      const extension = document.file_extension?.toLowerCase() ?? "";
+      if (extension === ".pdf") {
+        const signature = new Uint8Array(
+          await blob.slice(0, 5).arrayBuffer(),
+        );
+        if (
+          String.fromCharCode(...signature) !== "%PDF-" ||
+          (blob.type && blob.type !== "application/pdf")
+        ) {
+          throw new Error("The stored file is not a valid PDF.");
+        }
+        setPreviewType("pdf");
+      } else {
+        setPreviewType("image");
+      }
+
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setPreviewName(document.original_filename ?? document.filename);
+      setPreviewUrl(URL.createObjectURL(blob));
     } catch (err: unknown) {
       setError(getApiErrorMessage(err, "Preview is unavailable."));
     }
+  }
+
+  function closePreview() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+    setPreviewName("");
+    setPreviewType(null);
   }
 
   async function handleRename(document: ManagedDocument) {
@@ -606,6 +643,51 @@ export function FilesPage() {
           >
             Next
           </button>
+        </div>
+      )}
+
+      {previewUrl && previewType && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${previewName}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closePreview();
+          }}
+        >
+          <div className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+              <p className="truncate pr-4 text-sm font-medium text-slate-200">
+                {previewName}
+              </p>
+              <button
+                type="button"
+                onClick={closePreview}
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
+                title="Close preview"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 bg-slate-900">
+              {previewType === "pdf" ? (
+                <iframe
+                  src={previewUrl}
+                  title={previewName}
+                  className="h-full w-full"
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center overflow-auto p-4">
+                  <img
+                    src={previewUrl}
+                    alt={previewName}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
