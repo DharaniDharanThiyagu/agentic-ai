@@ -7,10 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 import uuid
+import json
 from app.db.models import Document, DocumentChunk
 from app.schemas.chat import Citation
 from app.services.embedding_service import embed_query
 from app.services.model_usage_service import record_model_usage
+from app.services.cache_service import get_redis, make_cache_key, set_cached_json
 
 settings = get_settings()
 
@@ -27,6 +29,106 @@ def apply_document_scope(
     if department_id is None:
         return stmt.where(Document.id.is_(None))
     return stmt.where(Document.department_id == department_id)
+
+
+def normalize_retrieval_query(question: str) -> str:
+    return " ".join(question.strip().split())
+
+
+def cosine_similarity(left: list[float], right: list[float]) -> float:
+    if not left or len(left) != len(right):
+        return 0.0
+    dot = sum(a * b for a, b in zip(left, right))
+    left_norm = sum(a * a for a in left) ** 0.5
+    right_norm = sum(b * b for b in right) ** 0.5
+    if left_norm == 0 or right_norm == 0:
+        return 0.0
+    return dot / (left_norm * right_norm)
+
+
+async def semantic_cache_lookup(
+    question: str,
+    department_id: object | None,
+    is_admin: bool,
+) -> dict | None:
+    scope = "admin" if is_admin else str(department_id or "no-department")
+    scope_key = make_cache_key("rag_semantic", scope)
+    query_embedding = await embed_query(question)
+    redis_client = get_redis()
+    async for key in redis_client.scan_iter(match=f"{scope_key}:*"):
+        try:
+            raw = await redis_client.get(key)
+            entry = json.loads(raw) if raw else None
+            if not isinstance(entry, dict):
+                continue
+            if cosine_similarity(
+                query_embedding,
+                entry.get("embedding", []),
+            ) >= settings.rag_semantic_cache_threshold:
+                return entry
+        except Exception:
+            continue
+    return None
+
+
+async def semantic_cache_store(
+    question: str,
+    department_id: object | None,
+    is_admin: bool,
+    reply: str,
+    citations: list[Citation],
+) -> None:
+    scope = "admin" if is_admin else str(department_id or "no-department")
+    scope_key = make_cache_key("rag_semantic", scope)
+    entry_key = f"{scope_key}:{make_cache_key('query', normalize_retrieval_query(question)).split(':', 1)[1]}"
+    await set_cached_json(
+        entry_key,
+        {
+            "embedding": await embed_query(question),
+            "reply": reply,
+            "citations": [citation.model_dump(mode="json") for citation in citations],
+        },
+        ttl=settings.rag_semantic_cache_ttl_seconds,
+    )
+
+
+async def generate_retrieval_queries(
+    db: AsyncSession,
+    question: str,
+    user_id: uuid.UUID | None = None,
+    correlation_id: str | None = None,
+) -> list[str]:
+    """Create a safe original-plus-rewritten retrieval query list."""
+    original = normalize_retrieval_query(question)
+    if not settings.llm_api_key:
+        return [original]
+
+    try:
+        response = await _get_llm().ainvoke(
+            [
+                (
+                    "system",
+                    "Rewrite the user question into one concise document search query. "
+                    "Preserve names, numbers and key constraints. Return only the rewritten query.",
+                ),
+                ("human", original),
+            ]
+        )
+        await record_model_usage(
+            db,
+            response=response,
+            model=settings.llm_model,
+            operation="query_rewrite",
+            user_id=user_id,
+            correlation_id=correlation_id,
+            request_id=str(uuid.uuid4()),
+        )
+        rewritten = normalize_retrieval_query(str(response.content))
+        if rewritten and rewritten.lower() != original.lower():
+            return [original, rewritten]
+    except Exception:
+        return [original]
+    return [original]
 
 SYSTEM_PROMPT = """You are an Enterprise Knowledge Assistant.
 Answer the user's question using ONLY the numbered context passages below.
@@ -67,8 +169,48 @@ async def retrieve_relevant_chunks(
     top_k: int | None = None,
     department_id: object | None = None,
     is_admin: bool = False,
+    user_id: uuid.UUID | None = None,
+    correlation_id: str | None = None,
 ) -> list[Citation]:
     k = top_k or settings.rag_top_k
+    if settings.rag_retrieval_strategy.lower() == "hybrid":
+        questions = await generate_retrieval_queries(
+            db,
+            question,
+            user_id=user_id,
+            correlation_id=correlation_id,
+        )
+        merged: dict[tuple[uuid.UUID, str], Citation] = {}
+        for retrieval_query in questions:
+            citations = await hybrid_retrieve(
+                db,
+                retrieval_query,
+                top_k=settings.rag_candidate_limit,
+                rrf_k=settings.rag_rrf_k,
+                department_id=department_id,
+                is_admin=is_admin,
+            )
+            for rank, citation in enumerate(citations, start=1):
+                key = (citation.document_id, citation.excerpt)
+                if key not in merged or citation.similarity > merged[key].similarity:
+                    merged[key] = citation
+
+        ranked = sorted(
+            merged.values(),
+            key=lambda citation: citation.similarity,
+            reverse=True,
+        )[:k]
+        return [
+            Citation(
+                index=index,
+                document_id=citation.document_id,
+                filename=citation.filename,
+                chunk_index=citation.chunk_index,
+                similarity=citation.similarity,
+                excerpt=citation.excerpt,
+            )
+            for index, citation in enumerate(ranked, start=1)
+        ]
     query_vector = await embed_query(question)
     distance = DocumentChunk.embedding.cosine_distance(query_vector).label("distance")
 
@@ -113,18 +255,34 @@ async def answer_with_rag(
     correlation_id: str | None = None,
     operation: str = "rag_answer",
 ) -> tuple[str, list[Citation]]:
+    cached = await semantic_cache_lookup(question, department_id, is_admin)
+    if isinstance(cached, dict) and isinstance(cached.get("reply"), str):
+        citations = [
+            Citation.model_validate(item)
+            for item in cached.get("citations", [])
+            if isinstance(item, dict)
+        ]
+        return cached["reply"], citations
+
     citations = await retrieve_relevant_chunks(
         db,
         question,
         department_id=department_id,
         is_admin=is_admin,
+        user_id=user_id,
+        correlation_id=correlation_id,
     )
 
     if not citations:
-        return (
-            "I could not find relevant information in the uploaded documents to answer your question.",
+        reply = "I could not find relevant information in the uploaded documents to answer your question."
+        await semantic_cache_store(
+            question,
+            department_id,
+            is_admin,
+            reply,
             [],
         )
+        return reply, []
 
     context_text = _format_context(citations)
     messages = PROMPT_TEMPLATE.format_messages(
@@ -144,6 +302,13 @@ async def answer_with_rag(
         user_id=user_id,
         correlation_id=correlation_id,
         request_id=str(uuid.uuid4()),
+    )
+    await semantic_cache_store(
+        question,
+        department_id,
+        is_admin,
+        reply,
+        citations,
     )
     return reply, citations
 
@@ -193,7 +358,7 @@ async def hybrid_retrieve(
                ) AS rank
         FROM document_chunks dc
         JOIN documents d ON dc.document_id = d.id
-        WHERE to_tsvector('english', dc.content)
+        WHERE dc.search_vector
               @@ plainto_tsquery('english', :q)
           AND d.is_deleted = false
           AND (:is_admin OR (:department_id IS NOT NULL AND d.department_id = :department_id))

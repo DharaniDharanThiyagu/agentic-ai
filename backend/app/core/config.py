@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     admin_api_token: str = ""
     rag_top_k: int = 4
     rag_min_similarity: float = 0.25
+    rag_retrieval_strategy: str = "hybrid"
+    rag_candidate_limit: int = 20
+    rag_rrf_k: int = 60
+    rag_semantic_cache_ttl_seconds: int = 300
+    rag_semantic_cache_threshold: float = 0.92
     jwt_secret: str = "change-me-in-production"
     jwt_algorithm: str = "HS256"
     jwt_issuer: str = "enterprise-agentic-ai"

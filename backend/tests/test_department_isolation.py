@@ -9,6 +9,7 @@ from app.core.security import create_access_token
 from app.db.models import Document
 from app.services.rag_service import apply_document_scope
 from app.agents.tools import read_only_sql_tool
+from app.services.rag_service import cosine_similarity, normalize_retrieval_query
 from tests.conftest import seed_authorization_data
 
 
@@ -161,3 +162,13 @@ def test_fixed_document_query_is_department_scoped(authorization_client):
     result = asyncio.run(execute())
     assert "a.txt" in result, result
     assert "b.txt" not in result
+
+
+def test_retrieval_query_normalization_is_deterministic():
+    assert normalize_retrieval_query("  What   are   leave rules?  ") == "What are leave rules?"
+
+
+def test_cosine_similarity_is_bounded_and_deterministic():
+    assert cosine_similarity([1.0, 0.0], [1.0, 0.0]) == 1.0
+    assert cosine_similarity([1.0, 0.0], [-1.0, 0.0]) == -1.0
+    assert cosine_similarity([], [1.0, 0.0]) == 0.0
