@@ -1,7 +1,7 @@
 """add durable file content and model usage
 
 Revision ID: 5f4c1b2d8a90
-Revises: e8654bcdb6f7
+Revises: a9d4c1e7f820
 Create Date: 2027-01-01
 """
 from typing import Sequence, Union
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 
 revision: str = "5f4c1b2d8a90"
-down_revision: Union[str, Sequence[str], None] = "e8654bcdb6f7"
+down_revision: Union[str, Sequence[str], None] = "a9d4c1e7f820"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
