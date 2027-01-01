@@ -53,7 +53,12 @@ async def measure(top_k: int, output: Path) -> dict:
     async with AsyncSessionLocal() as db:
         for question, expected_filename in TEST_CASES:
             started = time.perf_counter()
-            citations = await retrieve_relevant_chunks(db, question, top_k=top_k)
+            citations = await retrieve_relevant_chunks(
+                db,
+                question,
+                top_k=top_k,
+                is_admin=True,
+            )
             elapsed_ms = (time.perf_counter() - started) * 1000
             hit = any(c.filename == expected_filename for c in citations)
             rows.append({

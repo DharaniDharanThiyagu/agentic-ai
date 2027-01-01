@@ -45,7 +45,12 @@ async def create_multi_agent_chat_message(
 
     result = await supervisor_graph.ainvoke(
         {"question": payload.message, "agent_trace": []},
-        config={"configurable": {"thread_id": str(conversation.id), "db": db}},
+        config={"configurable": {
+            "thread_id": str(conversation.id),
+            "db": db,
+            "department_id": principal.user.department_id,
+            "is_admin": principal.is_admin,
+        }},
     )
 
     reply_text = result.get("draft_reply", "")
@@ -98,7 +103,12 @@ async def create_agent_chat_message(
 
     result = await react_graph.ainvoke(
         {"messages": [HumanMessage(content=payload.message)]},
-        config={"configurable": {"thread_id": str(conversation.id), "db": db}},
+        config={"configurable": {
+            "thread_id": str(conversation.id),
+            "db": db,
+            "department_id": principal.user.department_id,
+            "is_admin": principal.is_admin,
+        }},
     )
 
     final_reply = result["messages"][-1].content
@@ -161,6 +171,8 @@ async def create_chat_message(
                 "configurable": {
                     "thread_id": str(conversation.id),
                     "db": db,
+                    "department_id": principal.user.department_id,
+                    "is_admin": principal.is_admin,
                 }
             },
         )

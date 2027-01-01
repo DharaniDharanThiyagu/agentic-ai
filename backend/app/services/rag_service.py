@@ -49,6 +49,8 @@ async def retrieve_relevant_chunks(
     db: AsyncSession,
     question: str,
     top_k: int | None = None,
+    department_id: object | None = None,
+    is_admin: bool = False,
 ) -> list[Citation]:
     k = top_k or settings.rag_top_k
     query_vector = await embed_query(question)
@@ -58,9 +60,12 @@ async def retrieve_relevant_chunks(
         select(DocumentChunk, Document.filename, distance)
         .join(Document, DocumentChunk.document_id == Document.id)
         .where(DocumentChunk.embedding.is_not(None))
+        .where(Document.is_deleted.is_(False))
         .order_by(distance)
         .limit(k)
     )
+    if not is_admin:
+        stmt = stmt.where(Document.department_id == department_id)
 
     rows = (await db.execute(stmt)).all()
     citations: list[Citation] = []
@@ -87,8 +92,15 @@ async def retrieve_relevant_chunks(
 async def answer_with_rag(
     db: AsyncSession,
     question: str,
+    department_id: object | None = None,
+    is_admin: bool = False,
 ) -> tuple[str, list[Citation]]:
-    citations = await retrieve_relevant_chunks(db, question)
+    citations = await retrieve_relevant_chunks(
+        db,
+        question,
+        department_id=department_id,
+        is_admin=is_admin,
+    )
 
     if not citations:
         return (
@@ -110,6 +122,8 @@ async def hybrid_retrieve(
     question: str,
     top_k: int = 5,
     rrf_k: int = 60,
+    department_id: object | None = None,
+    is_admin: bool = False,
 ) -> list[Citation]:
     """Combine pgvector semantic search and Postgres full-text search via RRF."""
     query_vector = await embed_query(question)
@@ -122,12 +136,21 @@ async def hybrid_retrieve(
         FROM document_chunks dc
         JOIN documents d ON dc.document_id = d.id
         WHERE dc.embedding IS NOT NULL
+          AND d.is_deleted = false
+          AND (:is_admin OR d.department_id = :department_id)
         ORDER BY dc.embedding <=> CAST(:qvec AS vector)
         LIMIT 20
         """
     )
     vec_rows = (
-        await db.execute(vec_sql, {"qvec": vector_literal})
+        await db.execute(
+            vec_sql,
+            {
+                "qvec": vector_literal,
+                "department_id": department_id,
+                "is_admin": is_admin,
+            },
+        )
     ).fetchall()
 
     fts_sql = text(
@@ -141,12 +164,21 @@ async def hybrid_retrieve(
         JOIN documents d ON dc.document_id = d.id
         WHERE to_tsvector('english', dc.content)
               @@ plainto_tsquery('english', :q)
+          AND d.is_deleted = false
+          AND (:is_admin OR d.department_id = :department_id)
         ORDER BY rank DESC
         LIMIT 20
         """
     )
     fts_rows = (
-        await db.execute(fts_sql, {"q": question})
+        await db.execute(
+            fts_sql,
+            {
+                "q": question,
+                "department_id": department_id,
+                "is_admin": is_admin,
+            },
+        )
     ).fetchall()
 
     scores: dict = {}

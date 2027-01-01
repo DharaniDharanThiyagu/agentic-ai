@@ -69,7 +69,12 @@ async def rag_worker(state: SupervisorState, config: RunnableConfig) -> dict:
     if state.get("validation_feedback") and state.get("revision_count", 0) > 0:
         question = f"{question}\n\n[Improve based on reviewer note: {state['validation_feedback']}]"
 
-    reply, citations = await answer_with_rag(db, question)
+    reply, citations = await answer_with_rag(
+        db,
+        question,
+        department_id=config["configurable"].get("department_id"),
+        is_admin=bool(config["configurable"].get("is_admin")),
+    )
     trace = list(state.get("agent_trace", [])) + ["rag_worker"]
     return {"draft_reply": reply, "citations": citations, "agent_trace": trace}
 
@@ -119,7 +124,10 @@ async def summary_worker(state: SupervisorState, config: RunnableConfig) -> dict
     """Specialist for concise executive summaries using RAG context."""
     db: AsyncSession = config["configurable"]["db"]
     raw_answer, citations = await answer_with_rag(
-        db, f"Provide a concise 3-5 bullet executive summary for: {state['question']}"
+        db,
+        f"Provide a concise 3-5 bullet executive summary for: {state['question']}",
+        department_id=config["configurable"].get("department_id"),
+        is_admin=bool(config["configurable"].get("is_admin")),
     )
     trace = list(state.get("agent_trace", [])) + ["summary_worker"]
     return {"draft_reply": raw_answer, "citations": citations, "agent_trace": trace}

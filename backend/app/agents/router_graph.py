@@ -48,7 +48,12 @@ def route_condition(state: AgentState) -> Literal["rag_node", "general_node"]:
 async def rag_node(state: AgentState, config: RunnableConfig) -> dict:
     """Execute the grounded RAG pipeline using the request's AsyncSession."""
     db: AsyncSession = config["configurable"]["db"]
-    reply, citations = await answer_with_rag(db, state["question"])
+    reply, citations = await answer_with_rag(
+        db,
+        state["question"],
+        department_id=config["configurable"].get("department_id"),
+        is_admin=bool(config["configurable"].get("is_admin")),
+    )
     return {
         "reply": reply,
         "citations": citations,

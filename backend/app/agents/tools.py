@@ -47,7 +47,14 @@ async def search_documents_tool(query: str, config: RunnableConfig) -> str:
     uploaded PDFs, DOCX, TXT, or Markdown files.
     """
     db: AsyncSession = config["configurable"]["db"]
-    citations = await retrieve_relevant_chunks(db, query)
+    department_id = config["configurable"].get("department_id")
+    is_admin = bool(config["configurable"].get("is_admin"))
+    citations = await retrieve_relevant_chunks(
+        db,
+        query,
+        department_id=department_id,
+        is_admin=is_admin,
+    )
     if not citations:
         return "No relevant document chunks found for this query."
 
@@ -66,8 +73,38 @@ async def read_only_sql_tool(query_type: FixedQueryType, config: RunnableConfig)
     if cleaned is None:
         return "ERROR: Unsupported fixed query."
     db: AsyncSession = config["configurable"]["db"]
+    department_id = config["configurable"].get("department_id")
+    is_admin = bool(config["configurable"].get("is_admin"))
+    scoped_query = cleaned
+    params: dict = {}
+
+    if query_type in {"document_count", "document_status_count", "recent_documents"}:
+        if is_admin:
+            scoped_query = cleaned
+        else:
+            scoped_query = cleaned.replace(
+                "WHERE is_deleted = false",
+                "WHERE is_deleted = false AND department_id = :department_id",
+            )
+            params["department_id"] = department_id
+    elif query_type in {"conversation_count", "recent_conversations"}:
+        if is_admin:
+            scoped_query = cleaned
+        elif query_type == "conversation_count":
+            scoped_query = (
+                "SELECT count(*) AS conversation_count FROM conversations "
+                "WHERE department_id = :department_id"
+            )
+            params["department_id"] = department_id
+        else:
+            scoped_query = (
+                "SELECT id, title, created_at FROM conversations "
+                "WHERE department_id = :department_id "
+                "ORDER BY created_at DESC LIMIT 10"
+            )
+            params["department_id"] = department_id
     try:
-        result = await db.execute(text(cleaned))
+        result = await db.execute(text(scoped_query), params)
         rows = result.fetchall()
         columns = list(result.keys())
         if not rows:

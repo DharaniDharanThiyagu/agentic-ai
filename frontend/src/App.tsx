@@ -206,6 +206,7 @@ function AdminDashboard() {
       <Route path="/" element={<AdminOverview />} />
       <Route path="/users" element={<UserManagement />} />
       <Route path="/departments" element={<DepartmentManagement />} />
+      <Route path="/usage" element={<UsageDashboard />} />
     </Routes>
   );
 }
@@ -214,9 +215,53 @@ function AdminOverview() {
   return (
     <div>
       <h1 className="mb-5 text-2xl font-semibold">Admin Dashboard</h1>
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-3">
         <NavLink to="/admin/users" className="rounded-xl border border-slate-800 bg-slate-900 p-5 hover:border-blue-600"><Users className="mb-3 text-blue-400" /><h2 className="font-semibold">User Management</h2><p className="mt-1 text-sm text-slate-400">Create, edit, activate, reset and assign users.</p></NavLink>
         <NavLink to="/admin/departments" className="rounded-xl border border-slate-800 bg-slate-900 p-5 hover:border-blue-600"><Building2 className="mb-3 text-blue-400" /><h2 className="font-semibold">Department Management</h2><p className="mt-1 text-sm text-slate-400">Manage departments and active user counts.</p></NavLink>
+        <NavLink to="/admin/usage" className="rounded-xl border border-slate-800 bg-slate-900 p-5 hover:border-blue-600"><ShieldCheck className="mb-3 text-emerald-400" /><h2 className="font-semibold">Usage Dashboard</h2><p className="mt-1 text-sm text-slate-400">View application usage and token-tracking status.</p></NavLink>
+      </div>
+    </div>
+  );
+}
+
+function UsageDashboard() {
+  const [usage, setUsage] = useState<{
+    conversations: number;
+    messages: number;
+    documents: number;
+    active_users: number;
+    token_usage: { tracked: boolean; message: string };
+  } | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    apiClient.get("/usage/summary")
+      .then(({ data }) => setUsage(data))
+      .catch((err: unknown) => setError(getApiErrorMessage(err, "Unable to load usage summary.")));
+  }, []);
+
+  return (
+    <div>
+      <h1 className="mb-5 text-2xl font-semibold">Usage Dashboard</h1>
+      {error && <div role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-300">{error}</div>}
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        {[
+          ["Conversations", usage?.conversations ?? 0],
+          ["Messages", usage?.messages ?? 0],
+          ["Documents", usage?.documents ?? 0],
+          ["Active users", usage?.active_users ?? 0],
+        ].map(([label, value]) => (
+          <div key={String(label)} className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+            <p className="text-sm text-slate-400">{label}</p>
+            <p className="mt-2 text-3xl font-semibold text-white">{String(value)}</p>
+          </div>
+        ))}
+      </div>
+      <div className="mt-5 rounded-xl border border-slate-800 bg-slate-900 p-5">
+        <h2 className="font-semibold">Token usage</h2>
+        <p className="mt-2 text-sm text-slate-400">
+          {usage?.token_usage.message ?? "Loading token-tracking status..."}
+        </p>
       </div>
     </div>
   );

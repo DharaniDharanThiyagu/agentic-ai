@@ -75,7 +75,11 @@ def citation_check(run, example) -> dict:
 
 async def target_fn(inputs: dict) -> dict:
     async with AsyncSessionLocal() as db:
-        reply, citations = await answer_with_rag(db, inputs["question"])
+        reply, citations = await answer_with_rag(
+            db,
+            inputs["question"],
+            is_admin=True,
+        )
         return {"reply": reply, "citation_count": len(citations)}
 
 

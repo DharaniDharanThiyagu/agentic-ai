@@ -15,7 +15,7 @@ BACKEND_DIR = str(Path(__file__).resolve().parent.parent)
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
-from app.api.v1 import auth, chat, departments, documents, feedback, health, hitl, users, ws_chat
+from app.api.v1 import auth, chat, departments, documents, feedback, health, hitl, usage, users, ws_chat
 from app.core.config import get_settings
 from app.core.middleware import RequestIdMiddleware, SecurityHeadersMiddleware
 from app.db.checkpointer import close_checkpointer, init_checkpointer
@@ -89,6 +89,7 @@ def create_app() -> FastAPI:
     app.include_router(chat.router, prefix=settings.api_v1_prefix)
     app.include_router(documents.router, prefix=settings.api_v1_prefix)
     app.include_router(feedback.router, prefix=settings.api_v1_prefix)
+    app.include_router(usage.router, prefix=settings.api_v1_prefix)
     app.add_middleware(RequestIdMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(ws_chat.router, prefix=settings.api_v1_prefix)
