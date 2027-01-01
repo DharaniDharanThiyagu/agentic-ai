@@ -6,7 +6,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.db.models import Document, DocumentChunk
+from app.db.models import Document, DocumentChunk, ModelUsage
 from app.schemas.chat import Citation
 from app.services.embedding_service import embed_query
 
@@ -109,11 +109,27 @@ async def answer_with_rag(
         )
 
     context_text = _format_context(citations)
-    chain = PROMPT_TEMPLATE | _get_llm() | StrOutputParser()
-    reply = await chain.ainvoke(
-        {"context": context_text, "question": question},
+    messages = PROMPT_TEMPLATE.format_messages(
+        context=context_text,
+        question=question,
+    )
+    response = await _get_llm().ainvoke(
+        messages,
         config={"tags": ["rag", "day7"], "metadata": {"model": settings.llm_model}},
     )
+    reply = str(response.content)
+    usage = getattr(response, "usage_metadata", None) or {}
+    input_tokens = int(usage.get("input_tokens", 0) or 0)
+    output_tokens = int(usage.get("output_tokens", 0) or 0)
+    total_tokens = int(usage.get("total_tokens", input_tokens + output_tokens) or 0)
+    if total_tokens:
+        db.add(ModelUsage(
+            model=settings.llm_model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
+        ))
+        await db.flush()
     return reply, citations
 
 

@@ -4,7 +4,7 @@ from urllib.parse import quote
 import uuid
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
@@ -178,6 +178,7 @@ async def upload_document(
         department_id=target_department_id,
         uploaded_by_user_id=principal.user.id if principal is not None else None,
         is_deleted=False,
+        file_content=raw_bytes,
         updated_at=datetime.now(timezone.utc),
     )
     db.add(document)
@@ -381,7 +382,23 @@ async def download_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
     authorize_document(document, principal)
     if not document.storage_path:
+        if document.file_content:
+            return Response(
+                content=document.file_content,
+                media_type=document.content_type,
+                headers={
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.original_filename or document.filename)}"
+                },
+            )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found")
+    if document.file_content and not Path(document.storage_path).is_file():
+        return Response(
+            content=document.file_content,
+            media_type=document.content_type,
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.original_filename or document.filename)}"
+            },
+        )
     try:
         path = resolve_stored_file(document.storage_path)
     except (FileNotFoundError, ValueError) as exc:
@@ -409,7 +426,11 @@ async def preview_document(
     if document.file_extension not in {".pdf", ".png", ".jpg", ".jpeg"}:
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Preview is not supported for this file type")
     if not document.storage_path:
+        if document.file_content:
+            return Response(content=document.file_content, media_type=document.content_type)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found")
+    if document.file_content and not Path(document.storage_path).is_file():
+        return Response(content=document.file_content, media_type=document.content_type)
     try:
         path = resolve_stored_file(document.storage_path)
     except (FileNotFoundError, ValueError) as exc:

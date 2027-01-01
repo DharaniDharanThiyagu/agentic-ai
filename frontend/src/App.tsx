@@ -230,7 +230,15 @@ function UsageDashboard() {
     messages: number;
     documents: number;
     active_users: number;
-    token_usage: { tracked: boolean; message: string };
+    token_usage: {
+      tracked: boolean;
+      input_tokens: number;
+      output_tokens: number;
+      total_tokens: number;
+      requests: number;
+      by_model: Array<{ model: string; input_tokens: number; output_tokens: number; total_tokens: number }>;
+      daily: Array<{ date: string; input_tokens: number; output_tokens: number; total_tokens: number }>;
+    };
   } | null>(null);
   const [error, setError] = useState("");
 
@@ -257,11 +265,69 @@ function UsageDashboard() {
           </div>
         ))}
       </div>
+      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <h2 className="font-semibold">Token distribution</h2>
+          <div className="mt-5 flex flex-wrap items-center gap-6">
+            {(() => {
+              const input = usage?.token_usage.input_tokens ?? 0;
+              const output = usage?.token_usage.output_tokens ?? 0;
+              const total = input + output;
+              const inputPercent = total ? (input / total) * 100 : 0;
+              return (
+                <>
+                  <div
+                    className="h-36 w-36 rounded-full"
+                    style={{
+                      background: total
+                        ? `conic-gradient(#60a5fa 0 ${inputPercent}%, #34d399 ${inputPercent}% 100%)`
+                        : "#334155",
+                    }}
+                  />
+                  <div className="space-y-2 text-sm">
+                    <p><span className="mr-2 inline-block h-3 w-3 rounded-sm bg-blue-400" />Input: {input.toLocaleString()}</p>
+                    <p><span className="mr-2 inline-block h-3 w-3 rounded-sm bg-emerald-400" />Output: {output.toLocaleString()}</p>
+                    <p className="text-slate-400">Requests: {(usage?.token_usage.requests ?? 0).toLocaleString()}</p>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <h2 className="font-semibold">Recent token usage</h2>
+          <div className="mt-5 flex h-40 items-end gap-2">
+            {usage?.token_usage.daily.length ? usage.token_usage.daily.map((day) => {
+              const max = Math.max(...usage.token_usage.daily.map((item) => item.total_tokens), 1);
+              const height = Math.max(4, (day.total_tokens / max) * 140);
+              return (
+                <div key={day.date} className="flex h-full flex-1 flex-col justify-end" title={`${day.date}: ${day.total_tokens} tokens`}>
+                  <div className="mx-auto w-full max-w-10 rounded-t bg-violet-500" style={{ height }} />
+                  <span className="mt-2 text-center text-[10px] text-slate-500">{day.date.slice(5)}</span>
+                </div>
+              );
+            }) : <p className="m-auto text-sm text-slate-500">No token usage recorded yet</p>}
+          </div>
+        </div>
+      </div>
       <div className="mt-5 rounded-xl border border-slate-800 bg-slate-900 p-5">
-        <h2 className="font-semibold">Token usage</h2>
-        <p className="mt-2 text-sm text-slate-400">
-          {usage?.token_usage.message ?? "Loading token-tracking status..."}
-        </p>
+        <h2 className="font-semibold">Usage by model</h2>
+        <div className="mt-4 space-y-3">
+          {usage?.token_usage.by_model.length ? usage.token_usage.by_model.map((item) => {
+            const max = Math.max(...usage.token_usage.by_model.map((model) => model.total_tokens), 1);
+            return (
+              <div key={item.model}>
+                <div className="mb-1 flex justify-between text-sm">
+                  <span className="text-slate-300">{item.model}</span>
+                  <span className="text-slate-400">{item.total_tokens.toLocaleString()} tokens</span>
+                </div>
+                <div className="h-3 overflow-hidden rounded-full bg-slate-800">
+                  <div className="h-full rounded-full bg-gradient-to-r from-blue-500 to-violet-500" style={{ width: `${(item.total_tokens / max) * 100}%` }} />
+                </div>
+              </div>
+            );
+          }) : <p className="text-sm text-slate-500">No model usage recorded yet</p>}
+        </div>
       </div>
     </div>
   );
