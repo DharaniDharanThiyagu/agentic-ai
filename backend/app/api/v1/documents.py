@@ -44,6 +44,7 @@ from app.services.file_storage import (
 )
 from app.services.cache_service import (
     delete_cached_json,
+    invalidate_document_cache,
     get_cached_json,
     make_cache_key,
     set_cached_json,
@@ -94,9 +95,11 @@ async def seed_representative_documents(
     if not settings.seed_token or x_seed_token != settings.seed_token:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid seed token")
 
+    replaced_document_ids: set[str] = set()
     for filename, _ in SEED_DOCUMENTS:
         existing = await db.execute(select(Document).where(Document.filename == filename))
         for document in existing.scalars().all():
+            replaced_document_ids.add(str(document.id))
             await db.delete(document)
     await db.flush()
 
@@ -129,6 +132,7 @@ async def seed_representative_documents(
         chunk_count += len(chunks)
 
     await db.commit()
+    await invalidate_document_cache(replaced_document_ids)
     return {"documents_seeded": len(SEED_DOCUMENTS), "chunks_seeded": chunk_count}
 
 
@@ -512,6 +516,7 @@ async def rename_document(
     await db.refresh(document)
     await delete_cached_json(make_cache_key("documents", f"{document.department_id}:list"))
     await delete_cached_json(make_cache_key("document_statistics", "all" if principal.is_admin else str(principal.user.department_id)))
+    await invalidate_document_cache({str(document.id)})
     return document
 
 
@@ -537,6 +542,7 @@ async def delete_document(
     await db.commit()
     await delete_cached_json(make_cache_key("documents", f"{document.department_id}:list"))
     await delete_cached_json(make_cache_key("document_statistics", "all" if principal.is_admin else str(principal.user.department_id)))
+    await invalidate_document_cache({str(document.id)})
 
 
 @router.post("/bulk/delete")
@@ -547,6 +553,7 @@ async def bulk_delete_documents(
 ) -> dict:
     deleted = 0
     failed: list[dict] = []
+    deleted_document_ids: set[str] = set()
     for document_id in payload.document_ids:
         document = await db.get(Document, document_id)
         if not document or document.is_deleted:
@@ -567,11 +574,13 @@ async def bulk_delete_documents(
             changes={"filename": document.original_filename or document.filename},
         ))
         deleted += 1
+        deleted_document_ids.add(str(document.id))
     await db.commit()
     await delete_cached_json(make_cache_key(
         "document_statistics",
         "all" if principal.is_admin else str(principal.user.department_id),
     ))
+    await invalidate_document_cache(deleted_document_ids)
     return {"deleted": deleted, "failed": failed}
 @router.post("/search", response_model=list[SearchResult])
 async def search_documents(

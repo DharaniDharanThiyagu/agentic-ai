@@ -47,6 +47,7 @@ def cosine_similarity(left: list[float], right: list[float]) -> float:
 
 
 async def semantic_cache_lookup(
+    db: AsyncSession,
     question: str,
     department_id: object | None,
     is_admin: bool,
@@ -54,20 +55,61 @@ async def semantic_cache_lookup(
     scope = "admin" if is_admin else str(department_id or "no-department")
     scope_key = make_cache_key("rag_semantic", scope)
     query_embedding = await embed_query(question)
-    redis_client = get_redis()
-    async for key in redis_client.scan_iter(match=f"{scope_key}:*"):
-        try:
-            raw = await redis_client.get(key)
-            entry = json.loads(raw) if raw else None
-            if not isinstance(entry, dict):
+    try:
+        redis_client = get_redis()
+        async for key in redis_client.scan_iter(match=f"{scope_key}:*"):
+            try:
+                raw = await redis_client.get(key)
+                entry = json.loads(raw) if raw else None
+                if not isinstance(entry, dict):
+                    continue
+                citations = entry.get("citations", [])
+                if citations:
+                    document_ids = {
+                        uuid.UUID(str(item["document_id"]))
+                        for item in citations
+                        if isinstance(item, dict) and item.get("document_id")
+                    }
+                    if document_ids:
+                        valid = await db.execute(
+                            select(Document)
+                            .where(Document.id.in_(document_ids))
+                            .where(Document.is_deleted.is_(False))
+                        )
+                        valid_ids = {document.id for document in valid.scalars().all()}
+                        if not valid_ids:
+                            continue
+                        if not is_admin:
+                            if department_id is None:
+                                continue
+                            valid_ids = {
+                                document.id
+                                for document in (
+                                    await db.execute(
+                                        select(Document)
+                                        .where(Document.id.in_(document_ids))
+                                        .where(Document.department_id == department_id)
+                                        .where(Document.is_deleted.is_(False))
+                                    )
+                                ).scalars().all()
+                            }
+                        if valid_ids != document_ids:
+                            continue
+                        citations = [
+                            item
+                            for item in citations
+                            if uuid.UUID(str(item["document_id"])) in valid_ids
+                        ]
+                        entry["citations"] = citations
+                if cosine_similarity(
+                    query_embedding,
+                    entry.get("embedding", []),
+                ) >= settings.rag_semantic_cache_threshold:
+                    return entry
+            except Exception:
                 continue
-            if cosine_similarity(
-                query_embedding,
-                entry.get("embedding", []),
-            ) >= settings.rag_semantic_cache_threshold:
-                return entry
-        except Exception:
-            continue
+    except Exception:
+        return None
     return None
 
 
@@ -255,7 +297,7 @@ async def answer_with_rag(
     correlation_id: str | None = None,
     operation: str = "rag_answer",
 ) -> tuple[str, list[Citation]]:
-    cached = await semantic_cache_lookup(question, department_id, is_admin)
+    cached = await semantic_cache_lookup(db, question, department_id, is_admin)
     if isinstance(cached, dict) and isinstance(cached.get("reply"), str):
         citations = [
             Citation.model_validate(item)

@@ -1,5 +1,7 @@
 import json
 import uuid
+import logging
+from sqlalchemy.exc import SQLAlchemyError
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from app.agents.supervisor_graph import supervisor_graph
 from app.db.session import AsyncSessionLocal
@@ -7,6 +9,7 @@ from app.api.dependencies import resolve_principal, require_department
 from app.db.models import Conversation
 
 router = APIRouter(tags=["WebSocket Chat"])
+logger = logging.getLogger(__name__)
 
 
 @router.websocket("/ws/chat")
@@ -78,24 +81,46 @@ async def websocket_chat(websocket: WebSocket) -> None:
 
             async with AsyncSessionLocal() as db:
                 final_state: dict = {}
-                async for event in supervisor_graph.astream(
-                    {"question": question, "agent_trace": []},
-                    config={"configurable": {
-                        "thread_id": thread_id,
-                        "db": db,
-                        "department_id": department_id,
-                        "is_admin": is_admin,
-                        "roles": roles,
-                        "user_id": str(principal.user.id),
-                    }},
-                    stream_mode="updates",
-                ):
-                    for node_name, update in event.items():
-                        final_state.update(update)
-                        await websocket.send_json({
-                            "type": "agent_step",
-                            "node": node_name,
-                        })
+                try:
+                    async for event in supervisor_graph.astream(
+                        {"question": question, "agent_trace": []},
+                        config={"configurable": {
+                            "thread_id": thread_id,
+                            "db": db,
+                            "department_id": department_id,
+                            "is_admin": is_admin,
+                            "roles": roles,
+                            "user_id": str(principal.user.id),
+                        }},
+                        stream_mode="updates",
+                    ):
+                        for node_name, update in event.items():
+                            final_state.update(update)
+                            await websocket.send_json({
+                                "type": "agent_step",
+                                "node": node_name,
+                            })
+
+                    await db.commit()
+                except WebSocketDisconnect:
+                    await db.commit()
+                    raise
+                except SQLAlchemyError:
+                    await db.rollback()
+                    logger.exception("WebSocket database transaction failed")
+                    await websocket.send_json({
+                        "type": "error",
+                        "detail": "Database unavailable",
+                    })
+                    continue
+                except Exception:
+                    await db.rollback()
+                    logger.exception("WebSocket chat generation failed")
+                    await websocket.send_json({
+                        "type": "error",
+                        "detail": "Chat generation failed",
+                    })
+                    continue
 
                 await websocket.send_json({
                     "type": "final",
