@@ -52,7 +52,7 @@ jobs:
           alembic upgrade head
           alembic current
           alembic heads
-          pytest -v
+          python -m pytest -v
 
   frontend-build:
     name: Frontend TypeCheck & Build
